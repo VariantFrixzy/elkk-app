@@ -165,7 +165,7 @@ class MainWindow(QMainWindow):
         clips.on_clip = self._clip_ready
 
         self.toast = ClipToast(pos=lambda: clips.s.get("popup_pos"), enabled=lambda: bool(clips.s.get("popup", True)))
-        self.hotbar = Hotbar(clips, self.do_action, self.show_clips)
+        self.hotbar = Hotbar(self)
         self.hk = winutil.Hotkeys(lambda name: self.hotkey.emit(name))
         self.hotkey.connect(self._on_hotkey, Qt.QueuedConnection)
 
@@ -1468,6 +1468,9 @@ class MainWindow(QMainWindow):
         if action == "hotbar":
             self.hotbar.toggle()
             return
+        if action == "stream":
+            self.toggle_stream()
+            return
         if action == "save":
             ok, msg = c.save_replay()
             if not ok:
@@ -1505,6 +1508,7 @@ class MainWindow(QMainWindow):
         self.clips_panel.refresh_library()
 
     def edit_clip(self, name: str) -> None:
+        self.hotbar.close_bar(now=True)
         if not self.clips.s or not __import__("elkapp.clips", fromlist=["ffmpeg_path"]).ffmpeg_path():
             QMessageBox.information(self, "Editor", "Install the export tools first (Clips page). It's a one-time 58 MB download.")
             return
@@ -1770,8 +1774,8 @@ class MainWindow(QMainWindow):
             self._switch_collection_force(name)
 
     # ================================================================ misc
-    def open_settings(self) -> None:
-        d = SettingsDialog(self.core, self)
+    def open_settings(self, over=None) -> None:
+        d = SettingsDialog(self.core, over or self)
         d.applied.connect(lambda *changed: d.show_applied(self._settings_applied(*changed)))
         d.exec()
 
@@ -1871,7 +1875,7 @@ class MainWindow(QMainWindow):
         log.info("close: self.hk.stop()")
         self.hk.stop()
         log.info("close: self.hotbar.close()")
-        self.hotbar.close()
+        self.hotbar.close_bar(now=True)
         log.info("close: self.toast.close()")
         self.toast.close()
         log.info("close: self.edit_prev.destroy_display()")

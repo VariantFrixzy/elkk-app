@@ -244,7 +244,7 @@ class ClipsPanel(Page):
         if not it:
             return
         name, kind = it.data(Qt.UserRole + 1), it.data(Qt.UserRole + 2)
-        m = QMenu(self)
+        m = QMenu(self.lib)
         m.addAction("Play").triggered.connect(lambda: os.startfile(it.data(Qt.UserRole)))
         if kind == "video":
             m.addAction("Trim / edit...").triggered.connect(lambda: self.edit_clip.emit(name))
@@ -259,23 +259,23 @@ class ClipsPanel(Page):
         m.exec(self.lib.mapToGlobal(pos))
 
     def _rename(self, name: str) -> None:
-        new, ok = QInputDialog.getText(self, "Rename clip", "New name:", text=name.rsplit(".", 1)[0])
+        new, ok = QInputDialog.getText(self.lib, "Rename clip", "New name:", text=name.rsplit(".", 1)[0])
         if ok and new.strip():
             ok2, msg = self.c.rename(name, new)
             if not ok2:
-                QMessageBox.warning(self, "Rename", msg)
+                QMessageBox.warning(self.lib, "Rename", msg)
             self.refresh_library()
 
     def _delete(self) -> None:
         items = self.lib.selectedItems()
-        if items and QMessageBox.question(self, "Delete", f"Delete {len(items)} item(s)? This cannot be undone.") == QMessageBox.Yes:
+        if items and QMessageBox.question(self.lib, "Delete", f"Delete {len(items)} item(s)? This cannot be undone.") == QMessageBox.Yes:
             for it in items:
                 self.c.delete(it.data(Qt.UserRole + 1))
             self.refresh_library()
 
     def _export(self, name: str, fmt: str) -> None:
         if not ffmpeg_path():
-            QMessageBox.information(self, "Export tools", "Install the export tools first (button under Your clips). It's a one-time 58 MB download.")
+            QMessageBox.information(self.lib, "Export tools", "Install the export tools first (button under Your clips). It's a one-time 58 MB download.")
             return
         import threading
         self.c.notify(f"Exporting {fmt.upper()}...", "ok")
@@ -382,6 +382,7 @@ class ClipsPanel(Page):
         a.body.addWidget(row("Sound delay (sync)", "", sync))
         a.body.addWidget(label("To leave one app out of the sound, add an Application Audio Capture source instead.", "dim", wrap=True))
         right.addWidget(a)
+        self.sound_card, self.sound_column = a, right     # the hotbar borrows this card
 
         f = Card("Pop-up and folder")
         check(f, "Show a pop-up when a clip is saved", "popup")
@@ -449,7 +450,7 @@ class ClipsPanel(Page):
             self.games.addItems(self.c.s["auto_games"])
 
     def _pick_folder(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Clips folder", str(self.c.folder()))
+        d = QFileDialog.getExistingDirectory(self.folder_edit, "Clips folder", str(self.c.folder()))
         if d:
             self._set(folder=d)
             self.folder_edit.setText(d)

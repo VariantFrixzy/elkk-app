@@ -1,4 +1,4 @@
-"""In-game overlays: the clip pop-up (never takes focus, hidden from capture) and the left-side hotbar."""
+"""In-game overlays: the clip pop-up (never takes focus, hidden from capture) and the full-screen hotbar."""
 from __future__ import annotations
 
 import ctypes as C
@@ -7,13 +7,13 @@ import os
 
 from PySide6.QtCore import QEasingCurve, QPoint, QRect, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QGuiApplication, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from .. import winutil
-from ..clips import Clips
 from .smooth import Anim
 from .looks import look
-from .widgets import set_icon
+from .widgets import button, icon
 
 log = logging.getLogger("elkk")
 RED = "#f07a7a"
@@ -192,155 +192,284 @@ class ClipToast(QWidget):
             p.drawPolyline([QPoint(x - 8, y + 1), QPoint(x - 2, y + 7), QPoint(x + 9, y - 6)])
 
 
-TILE_ICONS = {"replay": "replay", "save": "save", "length": "clock", "record": "record", "screenshot": "camera", "game": "volume",
-              "mic": "mic", "folder": "folder", "app": "settings"}
+# key, title, icon. Every tile but Screenshot opens a panel under the row.
+TILES = (("replay", "Instant Replay", "replay"), ("record", "Record", "record"), ("live", "Go Live", "stream"),
+         ("shot", "Screenshot", "camera"), ("mic", "Microphone", "mic"), ("gallery", "Gallery", "clips"),
+         ("settings", "Settings", "settings"))
 
 
 class Hotbar(QWidget):
-    """NVIDIA-overlay-style panel that slides in from the left. Esc / shortcut / click outside closes it."""
-    WIDTH = 340
+    """ShadowPlay-style overlay on the main monitor only: a row of tiles with a panel under it.
 
-    def __init__(self, clips: Clips, act, open_app) -> None:
+    It only fades (never slides), so no part of it can show up on another monitor. The gallery, mic and clip
+    settings are the main window's own widgets, borrowed while shown, so the two can never disagree.
+    """
+
+    def __init__(self, win) -> None:
         super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
-        self.c, self.act, self.open_app = clips, act, open_app
-        self.setAttribute(Qt.WA_TranslucentBackground, False)
-        self.setObjectName("bar")
-        self.v = QVBoxLayout(self)
-        self.v.setContentsMargins(18, 22, 18, 12)
+        self.win, self.c, self.act = win, win.clips, win.do_action
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.anim = Anim(self)
-        self.anim.valueChanged.connect(self.move)
-        self.anim.done.connect(self._slid)
-        self.anim.setDuration(160)
-        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(lambda v: self.setWindowOpacity(float(v)))
+        self.anim.done.connect(self._faded)
         self._closing = False
-        self.edge = QFrame(self)
-        self._tiles: dict[str, QPushButton] = {}
+        self.current = ""
+        self._give_back = None
+        self.timer = QTimer(self)
+        self.timer.setInterval(500)
+        self.timer.timeout.connect(self.refresh)
         self._build()
 
-    def _style(self) -> None:
-        c = look.colors()
-        self.setStyleSheet(f"QWidget#bar{{background:{c['side']};}} "
-                           f"QPushButton{{background:{c['panel']};border:1px solid {c['line']};border-radius:10px;text-align:left;padding:10px 14px;}}"
-                           f"QPushButton:hover{{background:{c['panel2']};border-color:{c['accent']};}} QLabel#dim{{color:{c['muted']};}}")
-        self.edge.setStyleSheet(f"background:{c['accent']};")
-        self.title.setText(f"<span style='color:{c['accent']};font-size:18pt;font-weight:700'>ELKK</span> "
-                           "<span style='font-size:18pt;font-weight:700'>CLIPS</span>")
-        for key, b in self._tiles.items():
-            set_icon(b, TILE_ICONS[key])
-
-    def _tile(self, key, text, cmd) -> QPushButton:
-        b = QPushButton(text)
-        b.setMinimumHeight(46)
-        b.clicked.connect(cmd)
-        self.v.addWidget(b)
-        self._tiles[key] = b
-        return b
-
-    def _section(self, text: str) -> None:
-        l = QLabel(text)
-        l.setObjectName("sec")
-        self.v.addWidget(l)
-
+    # ------------------------------------------------------------------ layout
     def _build(self) -> None:
+        v = QVBoxLayout(self)
+        v.setContentsMargins(40, 28, 40, 28)
+        v.setSpacing(18)
         head = QHBoxLayout()
         self.title = QLabel()
         head.addWidget(self.title)
         head.addStretch()
-        x = QPushButton("✕")
-        x.setFixedSize(34, 30)
-        x.clicked.connect(self.close_bar)
-        head.addWidget(x)
-        self.v.addLayout(head)
-        self.status = QLabel("")
-        self.status.setObjectName("dim")
-        self.v.addWidget(self.status)
-        self._section("INSTANT REPLAY")
-        self._tile("replay", "  Instant Replay", lambda: self._do("replay"))
-        self._tile("save", "  Save last clip", lambda: self._do("save"))
-        self._tile("length", "  Replay length", self._cycle_length)
-        self._section("RECORD")
-        self._tile("record", "  Start recording", lambda: self._do("record"))
-        self._tile("screenshot", "  Screenshot", lambda: self._do("screenshot"))
-        self._section("AUDIO")
-        self._tile("game", "  Game & PC sound", lambda: self._flip("game_audio"))
-        self._tile("mic", "  Microphone", lambda: self._do("mic_mute"))
-        self._section("MORE")
-        self._tile("folder", "  Open clips folder", lambda: os.startfile(str(self.c.folder())))
-        self._tile("app", "  Clips settings", self._open_app)
-        self.v.addStretch()
-        self.foot = QLabel("")
-        self.foot.setAlignment(Qt.AlignCenter)
+        self.foot = QLabel()
         self.foot.setObjectName("dim")
-        self.v.addWidget(self.foot)
+        head.addWidget(self.foot)
+        head.addWidget(button("Close", kind="ghost", on=self.close_bar))
+        v.addLayout(head)
+        line = QHBoxLayout()
+        line.setSpacing(12)
+        line.addStretch()
+        self.tiles: dict[str, QToolButton] = {}
+        for key, _text, _ico in TILES:
+            b = QToolButton()
+            b.setObjectName("tile")
+            b.setCheckable(True)
+            b.setCursor(Qt.PointingHandCursor)
+            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+            b.setFixedSize(138, 118)
+            b.clicked.connect(lambda _=False, k=key: self._tile(k))
+            line.addWidget(b)
+            self.tiles[key] = b
+        line.addStretch()
+        v.addLayout(line)
+        self.panel = QFrame()
+        self.panel.setObjectName("panel")
+        self.pv = QVBoxLayout(self.panel)
+        self.pv.setContentsMargins(14, 14, 14, 14)
+        self.actions = QHBoxLayout()
+        self.pv.addLayout(self.actions)
+        self.holder = QVBoxLayout()
+        self.pv.addLayout(self.holder, 1)
+        mid = QHBoxLayout()
+        mid.addStretch()
+        mid.addWidget(self.panel)
+        mid.addStretch()
+        v.addLayout(mid, 1)
+        self.below = QWidget()                  # takes the space when the open panel is a short one
+        v.addWidget(self.below, 1)
+        self.panel.hide()
+
+    def _style(self) -> None:
+        c = look.colors()
+        self.setStyleSheet(
+            f"QToolButton#tile{{background:{c['panel']};border:1px solid {c['line']};border-radius:14px;color:{c['text']};padding:12px 4px;}}"
+            f"QToolButton#tile:hover{{background:{c['panel2']};border-color:{c['accent']};}}"
+            f"QToolButton#tile:checked{{background:{c['panel2']};border:2px solid {c['accent']};}}"
+            f"QFrame#panel{{background:{c['side']};border:1px solid {c['line']};border-radius:16px;}}")
+        self.title.setText(f"<span style='color:{c['accent']};font-size:20pt;font-weight:700'>ELKK</span> "
+                           "<span style='color:#ffffff;font-size:20pt;font-weight:700'>STUDIO</span>")
 
     def refresh(self) -> None:
-        self._style()
-        s, hk = self.c.s, self.c.s["hotkeys"]
-        st = self.c.status()
-        eff = self.c.effective()
-        self.status.setText(("● Instant replay on" if st["replay"] else "○ Instant replay off") + ("  ·  ● recording" if st["recording"] else ""))
-        self._tiles["replay"].setText(f"  Instant Replay  —  {'on' if st['replay'] else 'off'}   [{winutil.pretty(hk['replay'])}]")
-        self._tiles["save"].setText(f"  Save last {eff['length']} seconds   [{winutil.pretty(hk['save'])}]")
-        self._tiles["length"].setText(f"  Replay length  —  {eff['length']} s")
-        self._tiles["record"].setText(("  Stop recording" if st["recording"] else "  Start recording") + f"   [{winutil.pretty(hk['record'])}]")
-        self._tiles["screenshot"].setText(f"  Screenshot   [{winutil.pretty(hk['screenshot'])}]")
-        self._tiles["game"].setText(f"  Game & PC sound  —  {'on' if s.get('game_audio') else 'off'}")
-        self._tiles["mic"].setText(f"  Microphone  —  {'muted' if s.get('mic_muted') or not s.get('mic') else 'on'}")
+        c, st = look.colors(), self.c.status()
+        live = self.win.core.streaming
+        muted = bool(self.c.s.get("mic_muted")) or not self.c.s.get("mic")
+        states = {"replay": "On" if st["replay"] else "Off", "record": "Recording" if st["recording"] else "Off",
+                  "live": "LIVE" if live else "Off", "mic": "Muted" if muted else "On"}
+        on = {"replay": st["replay"], "record": st["recording"], "live": live, "mic": not muted}
+        for key, text, ico in TILES:
+            b = self.tiles[key]
+            b.setText(f"{text}\n{states.get(key, '')}")
+            b.setIcon(icon(ico, RED if key in ("record", "live") and on[key] else c["accent"] if on.get(key) else c["text"], 36))
+            b.setIconSize(QSize(36, 36))
+            b.setChecked(key == self.current)
+        hk = self.c.s["hotkeys"]
         self.foot.setText(f"{winutil.pretty(hk.get('hotbar', ''))} or Esc to close")
+        if self.current == "replay":
+            self._replay.setText("Turn off" if st["replay"] else "Turn on")
+            self._save.setText(f"Save last {self.c.effective()['length']} s   [{winutil.pretty(hk['save'])}]")
+            self._save.setEnabled(bool(st["replay"]))
+        elif self.current == "record":
+            self._rec.setText(("Stop recording" if st["recording"] else "Start recording") + f"   [{winutil.pretty(hk['record'])}]")
+        elif self.current == "live":
+            self._live.setText("End stream" if live else "Go live")
+        elif self.current == "mic":
+            self._mute.setText("Unmute mic" if self.c.s.get("mic_muted") else "Mute mic")
+
+    # ------------------------------------------------------------------ panels
+    def _tile(self, key: str) -> None:
+        if key == "shot":
+            self.close_bar(now=True)
+            QTimer.singleShot(120, lambda: self.act("screenshot"))
+            return
+        self.open_panel("" if key == self.current else key)
+
+    def open_panel(self, key: str) -> None:
+        self._return()
+        while self.actions.count():
+            w = self.actions.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        self.current = key
+        if key:
+            self.actions.addStretch()
+            {"replay": self._replay_panel, "record": self._record_panel, "live": self._live_panel,
+             "mic": self._mic_panel, "gallery": self._gallery_panel, "settings": self._settings_panel}[key]()
+            self.actions.addStretch()
+        tall = key in ("mic", "gallery", "settings")
+        scr = QGuiApplication.primaryScreen().geometry()
+        self.panel.setFixedWidth(min(scr.width() - 80, {"mic": 660, "gallery": 1040, "settings": 1100}.get(key, 660)))
+        self.panel.setVisible(bool(key))
+        self.below.setVisible(not tall)
+        self.layout().setStretch(2, 1 if tall else 0)
+        self.refresh()
+
+    def _add(self, text: str, on, kind: str = "") -> QPushButton:
+        b = button(text, kind=kind, on=on)
+        b.setMinimumHeight(40)
+        self.actions.addWidget(b)
+        return b
 
     def _do(self, a: str) -> None:
         self.act(a)
         QTimer.singleShot(250, self.refresh)
 
-    def _flip(self, key: str) -> None:
-        self.c.update({key: not self.c.s.get(key)})
-        self.refresh()
-
-    def _cycle_length(self) -> None:
+    def _replay_panel(self) -> None:
         from .clipsui import LENGTHS
-        cur = int(self.c.s["length"])
-        nxt = next((n for n in LENGTHS if n > cur), LENGTHS[0])
-        self.c.update({"length": nxt})
-        self.refresh()
+        self._replay = self._add("", lambda: self._do("replay"), "primary")
+        self._save = self._add("", lambda: self._do("save"))
+        box = QComboBox()
+        for n in LENGTHS:
+            box.addItem(f"{n} s" if n < 60 else f"{n // 60} min", n)
+        box.setCurrentIndex(max(0, box.findData(int(self.c.s["length"]))))
+        box.currentIndexChanged.connect(lambda i: (self.c.update({"length": box.itemData(i)}), self.refresh()))
+        self.actions.addWidget(box)
+
+    def _record_panel(self) -> None:
+        self._rec = self._add("", lambda: self._do("record"), "primary")
+        self._add("Open clips folder", lambda: os.startfile(str(self.c.folder())))
+
+    def _live_panel(self) -> None:
+        self._live = self._add("", lambda: self._do("stream"), "primary")
+        self._add("Stream settings", lambda: self.win.open_settings(self))
+
+    def _borrow(self, widget, give_back) -> None:
+        self.holder.addWidget(widget)
+        widget.show()
+        self._give_back = give_back
+
+    def _return(self) -> None:
+        if self._give_back:
+            give_back, self._give_back = self._give_back, None
+            give_back()
+
+    def _mic_panel(self) -> None:
+        self._mute = self._add("", lambda: self._do("mic_mute"), "primary")
+        self._add("All audio devices", lambda: self.win.open_settings(self))
+        card, col = self.win.clips_panel.sound_card, self.win.clips_panel.sound_column
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(card)
+        card.show()
+
+        def back() -> None:
+            col.insertWidget(0, scroll.takeWidget())
+            card.show()
+            scroll.deleteLater()
+        self._borrow(scroll, back)
+
+    def _gallery_panel(self) -> None:
+        panel = self.win.clips_panel
+        panel.refresh_library()
+
+        def back() -> None:
+            panel._block_order = []             # relayout() then puts every block back in the user's order
+            panel.relayout()
+        self._borrow(panel.block_widgets["library"], back)
+
+    def _settings_panel(self) -> None:
+        self._add("Stream, video and audio settings", lambda: self.win.open_settings(self), "primary")
+        self._add("Open Elkk Studio", self._open_app)
+        stack, page = self.win.stack, self.win.clips_panel.setup_page
+        at = stack.indexOf(page)
+        stack.removeWidget(page)
+
+        def back() -> None:
+            stack.insertWidget(at, page)
+            if self.win.page == "clipsetup":
+                stack.setCurrentWidget(page)
+        self._borrow(page, back)
 
     def _open_app(self) -> None:
-        self.close_bar()
-        self.open_app()
+        self.close_bar(now=True)
+        self.win.show_clips()
 
+    # ------------------------------------------------------------------ open / close
     @property
     def is_open(self) -> bool:
-        return self.isVisible()
+        return self.isVisible() and not self._closing
 
     def toggle(self) -> None:
-        self.close_bar() if self.isVisible() else self.open_bar()
+        self.close_bar() if self.is_open else self.open_bar()
 
     def open_bar(self) -> None:
-        scr = QGuiApplication.primaryScreen().geometry()
-        self.refresh()
-        self.setGeometry(scr.x() - self.WIDTH, scr.y(), self.WIDTH, scr.height())
-        self.edge.setGeometry(self.WIDTH - 3, 0, 3, scr.height())
+        scr = QGuiApplication.primaryScreen()
+        self._closing = False
+        self.anim.halt()
+        self._style()
+        self.open_panel("")
+        self.winId()
+        self.windowHandle().setScreen(scr)
+        self.setGeometry(scr.geometry())
+        ms = look.anim(130)
+        self.setWindowOpacity(0.0 if ms else 1.0)
         self.show()
+        C.windll.user32.SetWindowDisplayAffinity(int(self.winId()), 0x11)     # never ends up in a clip
         self.raise_()
         self.activateWindow()
-        self.anim.halt()
-        self._closing = False
-        self.anim.setStartValue(QPoint(scr.x() - self.WIDTH, scr.y()))
-        self.anim.setEndValue(QPoint(scr.x(), scr.y()))
+        self.timer.start()
+        if ms:
+            self._fade(0.0, 1.0, ms)
+
+    def _fade(self, a: float, b: float, ms: int) -> None:
+        self.anim.setDuration(ms)
+        self.anim.setStartValue(a)
+        self.anim.setEndValue(b)
         self.anim.play()
 
-    def close_bar(self) -> None:
+    def close_bar(self, now: bool = False) -> None:
         if not self.isVisible():
             return
-        scr = QGuiApplication.primaryScreen().geometry()
         self.anim.halt()
+        self.timer.stop()
         self._closing = True
-        self.anim.setStartValue(self.pos())
-        self.anim.setEndValue(QPoint(scr.x() - self.WIDTH, scr.y()))
-        self.anim.play()
+        ms = 0 if now else look.anim(110)
+        if ms:
+            self._fade(self.windowOpacity(), 0.0, ms)
+        else:
+            self._faded()
 
-    def _slid(self) -> None:
+    def _faded(self) -> None:
         if self._closing:
+            self._closing = False
             self.hide()
+            self.open_panel("")                 # hands borrowed widgets back to the main window
+
+    def paintEvent(self, _e) -> None:
+        QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 185))
+
+    def mousePressEvent(self, e) -> None:
+        if self.childAt(e.position().toPoint()) in (None, self.below):
+            self.close_bar()
 
     def keyPressEvent(self, e) -> None:
         if e.key() == Qt.Key_Escape:
@@ -350,5 +479,11 @@ class Hotbar(QWidget):
 
     def event(self, e) -> bool:
         if e.type() == e.Type.WindowDeactivate and self.isVisible():
-            QTimer.singleShot(150, lambda: None if self.isActiveWindow() else self.close_bar())
+            QTimer.singleShot(150, self._left)
         return super().event(e)
+
+    def _left(self) -> None:
+        """Close when the user goes elsewhere, but not for our own dialogs and menus."""
+        active = QApplication.activeWindow()
+        if self.isVisible() and (active is None or active is self.win):
+            self.close_bar()
