@@ -89,6 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     winutil.set_priority(False)
     if "--minimized" not in argv:
         win.show()
+        if "--autoquit" not in argv:
+            QTimer.singleShot(600, win, win.greet)
     else:
         win.hide()
     if "--autoquit" in argv:        # test hook: exit cleanly after N seconds

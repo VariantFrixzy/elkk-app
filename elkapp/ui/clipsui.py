@@ -363,6 +363,7 @@ class ClipsPanel(Page):
         mic.setFixedWidth(look.s(250))
         mic.currentIndexChanged.connect(lambda i: self._set(mic=mic.itemData(i)))
         a.body.addWidget(row("Microphone", "", mic))
+        self.mic_box = mic
         a.body.addWidget(row("Mic volume", "", volume("mic_volume")))
         check(a, "Noise gate", "mic_gate", "Cuts quiet noise.")
         gate = QDoubleSpinBox()

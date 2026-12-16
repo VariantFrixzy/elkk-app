@@ -152,7 +152,7 @@ def restyle(w: QWidget) -> None:
 REC_RED = "#ff4d4d"         # the record dot stays red in every theme
 
 
-def logo(height: int, small: str = "elkk", big: str = "STUDIO") -> QPixmap:
+def logo(height: int, small: str = "elkk", big: str = "STUDIO", e: str = "") -> QPixmap:
     """The E with a record dot next to it and a two-line word mark, coloured as chosen in Customize."""
     from PySide6.QtGui import QFont, QFontMetrics
     scale = 3
@@ -173,7 +173,7 @@ def logo(height: int, small: str = "elkk", big: str = "STUDIO") -> QPixmap:
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
     p.setRenderHint(QPainter.TextAntialiasing)
-    col = look.logo_color("e")
+    col = e or look.logo_color("e")
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108.9 110.7"><path fill="{col}" stroke="{col}" '
            f'stroke-width="2.6" stroke-linejoin="round" d="{E_PATH}"/></svg>')
     QSvgRenderer(QByteArray(svg.encode())).render(p, QRectF(0, 0, ew, h))

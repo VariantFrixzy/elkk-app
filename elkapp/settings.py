@@ -121,6 +121,7 @@ class Store:
         self.root = root or data_dir()
         self.cfg_path = self.root / "config.json"
         self.cfg = {"profile": "Default", "collection": "Default"}
+        self.fresh = not self.cfg_path.exists()      # never run on this PC: show the setup window
         try:
             self.cfg.update(json.loads(self.cfg_path.read_text("utf-8")))
         except (OSError, ValueError):

@@ -15,12 +15,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QCompleter, QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
+from PySide6.QtWidgets import (QPlainTextEdit, QCompleter, QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
-from .. import __version__
+from .. import __version__, changelog
 from .. import obs as O
 from .. import update, winutil
 from ..clips import Clips, describe
@@ -38,6 +38,7 @@ from .overlays import ClipToast, Hotbar
 from .preview import Preview
 from .props import PropertiesDialog
 from .settingsui import SettingsDialog
+from .setupui import SetupDialog
 from .sounds import sounds
 from .uisounds import UiSounds
 from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refresh_icons, restyle, set_icon
@@ -58,7 +59,7 @@ def app_icon() -> QIcon:
     p.setPen(Qt.NoPen)
     p.setBrush(QColor("#131817"))
     p.drawRoundedRect(4, 4, 248, 248, 56, 56)
-    mark = logo(64, big="")
+    mark = logo(64, big="", e="#ffffff")       # taskbar, tray and shortcut: always a white E, whatever the theme
     w, h = mark.width(), mark.height()
     k = 204 / max(w, h)
     mark.setDevicePixelRatio(1)
@@ -789,8 +790,39 @@ class MainWindow(QMainWindow):
         auto.addStretch()
         card.body.addLayout(auto)
         outer.addWidget(card)
-        outer.addStretch()
+        log_card = Card("Changelog")
+        text = QPlainTextEdit(changelog.as_text(changelog.CHANGES))
+        text.setReadOnly(True)
+        log_card.body.addWidget(text)
+        outer.addWidget(log_card, 1)
         return page
+
+    # ================================================================ first launch and after an update
+    def greet(self) -> None:
+        """Setup on the very first launch, otherwise what changed since the last version that was seen."""
+        store = self.core.store
+        seen, fresh = store.cfg.get("seen_version", ""), store.fresh
+        if seen == __version__:
+            return
+        store.cfg["seen_version"] = __version__
+        store.save_cfg()
+        if fresh:
+            SetupDialog(self).exec()
+            return
+        news = changelog.since(seen, __version__)
+        if news:
+            QMessageBox.information(self, "What changed", changelog.as_text(news))
+
+    def setup_applied(self) -> None:
+        """Show on the Clip setup page what the setup window chose."""
+        panel, s = self.clips_panel, self.clips.s
+        panel.hk_edits["save"].value = s["hotkeys"]["save"]
+        panel.hk_edits["save"].setText(winutil.pretty(s["hotkeys"]["save"]))
+        panel.mic_box.blockSignals(True)
+        panel.mic_box.setCurrentIndex(max(0, panel.mic_box.findData(s.get("mic", ""))))
+        panel.mic_box.blockSignals(False)
+        self.apply_hotkeys()
+        panel.refresh_status()
 
     def _set_auto_update(self, on: bool) -> None:
         self.core.store["ui"]["check_updates"] = bool(on)
@@ -1828,8 +1860,9 @@ class MainWindow(QMainWindow):
             self._switch_collection_force(name)
 
     # ================================================================ misc
-    def open_settings(self) -> None:
+    def open_settings(self, _checked: bool = False, *, row: int = 0) -> None:
         d = SettingsDialog(self.core, self)
+        d.nav.setCurrentRow(row)
         d.applied.connect(lambda *changed: d.show_applied(self._settings_applied(*changed)))
         d.exec()
 
