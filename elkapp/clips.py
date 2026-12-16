@@ -231,6 +231,7 @@ class Clips:
             s["auto_quality"] = True
             e = self.effective()
             values = {**values, **{k: e[k] for k in ("res", "fps", "quality", "codec", "perf_mode")}}
+        display = False
         for k, v in (values or {}).items():
             if k not in CLIP_DEFAULTS or k == "hotkeys":
                 continue
@@ -269,6 +270,8 @@ class Clips:
             if k == "popup_pos" and v not in POPUP_POS: continue
             if k == "bitrate": v = max(0, min(150, int(v)))
             if k == "monitor": v = max(0, min(5, int(v)))
+            if k in ("monitor", "cursor", "capture"):
+                display = True
             if k in ("mic_volume", "mic_gate", "mic_gate_db", "mic_denoise", "audio_exclude", "game_volume", "game_audio",
                      "mic", "mic_muted", "sync_ms", "cursor", "capture", "monitor"):
                 audio = audio or s.get(k) != v
@@ -278,6 +281,8 @@ class Clips:
         self.store.save()
         if audio or restart:
             self.apply_sources()
+        if display:
+            self.apply_display(screen="monitor" in (values or {}))
         if restart and self.replay_on:
             self.stop_replay()
             self.start_replay()
@@ -292,6 +297,43 @@ class Clips:
         return [{"id": i, "name": f"Screen {i + 1}{' (main)' if m['primary'] else ''}, {m['w']}×{m['h']}"}
                 for i, m in enumerate(winutil.monitors())]
 
+    def monitor_ids(self) -> list[str]:
+        """libobs monitor ids in the same order as screens(), matched by desktop position."""
+        choices = self.core.engine.property_choices("monitor_capture", "monitor_id")
+        out = []
+        for i, m in enumerate(winutil.monitors()):
+            tag = f"@ {m['x']},{m['y']}"
+            hit = [v for n, v in choices if n.endswith(tag) or tag + " " in n]
+            out.append(hit[0] if hit else choices[min(i, len(choices) - 1)][1] if choices else "")
+        return out
+
+    def current_monitor(self) -> int:
+        """Screen the Display Capture source is on (it can be changed in its Properties too)."""
+        E = self.core.engine
+        d = self._src(STD_DISPLAY)
+        if d:
+            mid = E.settings_of(d).get("monitor_id")
+            E.release(d)
+            ids = self.monitor_ids()
+            if mid in ids:
+                return ids.index(mid)
+        return int(self.s.get("monitor", 0))
+
+    def apply_display(self, screen: bool = False) -> None:
+        """Write the Screen / cursor / capture-method settings to Display Capture. Only on a change in the Clips
+        settings: doing it on every replay or recording start would undo the choice made in the source's Properties."""
+        E, eff = self.core.engine, self.effective()
+        d = self._src(STD_DISPLAY)
+        if not d:
+            return
+        ds = {"capture_cursor": bool(eff.get("cursor", True)),
+              "method": {"auto": 2, "wgc": 2, "dda": 1}.get(eff.get("capture", "auto"), 2)}
+        ids = self.monitor_ids() if screen else []
+        if ids:
+            ds["monitor_id"] = ids[max(0, min(int(self.s.get("monitor", 0)), len(ids) - 1))]
+        E.update_source(d, ds)
+        E.release(d)
+
     def _src(self, name: str):
         return self.core.engine.get_source(name)
 
@@ -299,15 +341,6 @@ class Clips:
         """Push the Clips settings onto the standard Display / Desktop Audio / Mic sources."""
         E, L, s = self.core.engine, self.core.engine.lib, self.s
         eff = self.effective()
-        d = self._src(STD_DISPLAY)
-        if d:
-            mons = E.property_choices("monitor_capture", "monitor_id")
-            ds = {"capture_cursor": bool(eff.get("cursor", True)),
-                  "method": {"auto": 2, "wgc": 2, "dda": 1}.get(eff.get("capture", "auto"), 2)}
-            if mons:
-                ds["monitor_id"] = mons[max(0, min(int(eff["monitor"]), len(mons) - 1))][1]
-            E.update_source(d, ds)
-            E.release(d)
         g = self._src(STD_DESKTOP)
         if g:
             L.obs_source_set_muted(g, not eff.get("game_audio"))
@@ -530,7 +563,7 @@ class Clips:
         from PySide6.QtGui import QGuiApplication
         out = unique_path(self.folder() / f"{self._stamp_name(self.game_name())}.png")
         screens = QGuiApplication.screens()
-        idx = int(self.s.get("monitor", 0))
+        idx = self.current_monitor()
         mons = winutil.monitors()
         scr = screens[0]
         if 0 <= idx < len(mons):

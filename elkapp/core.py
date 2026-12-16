@@ -117,8 +117,23 @@ class Core:
         if not names:
             self.make_default_collection()
             names = self.scene_names()
+        self._fit_displays()
         want = meta.get("current") if meta.get("current") in names else names[0]
         self.set_scene(want, animate=False)
+
+    def _fit_displays(self) -> None:
+        """Version 1.0.0 added display captures unscaled, cutting off other sizes. Fit the ones never moved by hand."""
+        E = self.engine
+        scenes = E.scenes()
+        for s in scenes:
+            items = E.items(E.scene_of(s))
+            for it in items:
+                t = E.item_xform(it)
+                if (E.id_of(E.item_source(it)) == "monitor_capture" and t["btype"] == O.BOUNDS_NONE
+                        and (t["x"], t["y"], t["sx"], t["sy"], t["rot"]) == (0, 0, 1, 1, 0) and not any(t["crop"])):
+                    E.fit_item(it)
+            E.release_items(items)
+        E.release_all(scenes)
 
     def make_default_collection(self) -> None:
         E, L = self.engine, self.engine.lib
@@ -126,7 +141,7 @@ class Core:
         mons = E.property_choices("monitor_capture", "monitor_id")
         cap = E.create_source("monitor_capture", STD_DISPLAY, {"monitor_id": mons[0][1] if mons else "", "method": 2,
                                                                 "capture_cursor": True})
-        E.add_item(scene, cap)
+        E.fit_item(E.add_item(scene, cap))
         E.release(cap)
         desk = E.create_source("wasapi_output_capture", STD_DESKTOP, {"device_id": "default"})
         L.obs_set_output_source(1, desk)

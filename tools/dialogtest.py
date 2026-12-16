@@ -1,4 +1,5 @@
 """Opens every dialog / panel with real libobs objects and fails on any Python exception. Usage: python tools/dialogtest.py <outdir>"""
+import ctypes as C
 import sys
 import traceback
 from pathlib import Path
@@ -109,6 +110,7 @@ def main():
     app.setQuitOnLastWindowClosed(False)
     core = Core(Store(out / "data"))
     core.start()
+    core.engine.fast_exit = True      # leave the way the app does (main.py)
     clips = Clips(core)
     win = MainWindow(core, clips)
     win.show()
@@ -130,4 +132,9 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    rc = main()
+    sys.stdout.flush()
+    k = C.windll.kernel32            # same as main.py: ExitProcess runs DLL teardown, which can crash
+    k.GetCurrentProcess.restype = C.c_void_p
+    k.TerminateProcess.argtypes = [C.c_void_p, C.c_uint]
+    k.TerminateProcess(k.GetCurrentProcess(), rc)

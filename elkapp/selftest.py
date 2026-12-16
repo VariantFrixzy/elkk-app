@@ -23,6 +23,7 @@ def run(out: Path) -> int:
         core.store["output"]["rec_path"] = str(out / "rec")
         core.start()
         E = core.engine
+        res["checks"]["sdr_white_nits"] = E.lib.obs_get_video_sdr_white_level()
         res["checks"]["encoders"] = [e for e in ("obs_nvenc_h264_tex", "obs_x264", "obs_qsv11_v2") if e in E.types("encoder")]
         time.sleep(1.5)
         cap = E.get_source("Display Capture")
@@ -50,7 +51,7 @@ def run(out: Path) -> int:
         res["checks"]["replay_saved"] = [bool(saved), clips[0].stat().st_size if clips else 0]
         core.shutdown()
         c = res["checks"]
-        good = (c["encoders"] and c["record_started"][0] and c["recording_bytes"] > 50_000 and c["replay_started"][0]
+        good = (c["sdr_white_nits"] > 0 and c["encoders"] and c["record_started"][0] and c["recording_bytes"] > 50_000 and c["replay_started"][0]
                 and c["replay_saved"][1] > 50_000)
         return done(0 if good else 2)
     except Exception as e:  # noqa: BLE001

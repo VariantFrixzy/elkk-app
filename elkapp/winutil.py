@@ -34,6 +34,34 @@ def monitors() -> list[dict]:
     return out
 
 
+def hdr_sdr_white() -> float | None:
+    """Windows' "SDR content brightness" in nits of the first display with HDR on, or None when no display uses HDR."""
+    class Header(C.Structure):
+        _fields_ = [("type", C.c_uint32), ("size", C.c_uint32), ("adapter", C.c_uint32 * 2), ("id", C.c_uint32)]
+
+    class Color(C.Structure):
+        _fields_ = [("h", Header), ("flags", C.c_uint32), ("encoding", C.c_uint32), ("bits", C.c_uint32)]
+
+    class White(C.Structure):
+        _fields_ = [("h", Header), ("level", C.c_uint32)]
+
+    n_path, n_mode = C.c_uint32(), C.c_uint32()
+    if u32.GetDisplayConfigBufferSizes(2, C.byref(n_path), C.byref(n_mode)):      # 2 = active paths only
+        return None
+    paths, modes = (C.c_uint32 * (18 * n_path.value))(), (C.c_uint32 * (16 * n_mode.value))()   # 72 / 64 bytes each
+    if u32.QueryDisplayConfig(2, C.byref(n_path), paths, C.byref(n_mode), modes, None):
+        return None
+    for i in range(n_path.value):
+        adapter, target = (paths[18 * i + 5], paths[18 * i + 6]), paths[18 * i + 7]
+        color = Color(Header(9, C.sizeof(Color), adapter, target))
+        if u32.DisplayConfigGetDeviceInfo(C.byref(color)) or not color.flags & 2:  # 2 = HDR enabled
+            continue
+        white = White(Header(11, C.sizeof(White), adapter, target))
+        if not u32.DisplayConfigGetDeviceInfo(C.byref(white)) and white.level:
+            return white.level * 80 / 1000
+    return None
+
+
 def foreground_exe() -> str:
     """Lowercase exe name of the focused window's program ('' if unknown)."""
     try:

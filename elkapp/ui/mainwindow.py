@@ -644,6 +644,8 @@ class MainWindow(QMainWindow):
                 created = s
             item = E.add_item(scene, s)
             L.obs_sceneitem_set_visible(item, dlg.visible.isChecked())
+            if type_id == "monitor_capture":
+                E.fit_item(item)
             if created and type_id not in ("scene",):
                 pd = PropertiesDialog(E, s, f"Properties for '{E.name_of(s)}'", self)
                 if not pd.exec():

@@ -90,3 +90,14 @@ def test_tiktok_paste_sorting():
     assert sort_paste('stream-123456?expire=1&sign=ab') == ('key', 'stream-123456?expire=1&sign=ab')
     assert sort_paste('https://tiktok.com/live') == ('', '')
     assert sort_paste('two words here') == ('', '')
+
+
+def test_monitor_ids_follow_position_not_order(monkeypatch):
+    """The Clips screen list and libobs list monitors in different orders: match them by desktop position."""
+    from types import SimpleNamespace
+    from elkapp import winutil
+    from elkapp.clips import Clips
+    monkeypatch.setattr(winutil, "monitors", lambda: [{"x": 0, "y": 0}, {"x": -1080, "y": -595}])
+    choices = [("B: 1080x1920 @ -1080,-595", "b"), ("A: 1920x1080 @ 0,0 (Primary Monitor)", "a")]
+    fake = SimpleNamespace(core=SimpleNamespace(engine=SimpleNamespace(property_choices=lambda *a: choices)))
+    assert Clips.monitor_ids(fake) == ["a", "b"]

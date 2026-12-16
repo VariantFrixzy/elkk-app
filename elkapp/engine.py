@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import obs as O
+from . import winutil
 
 log = logging.getLogger("elkk")
 
@@ -87,6 +88,8 @@ class Engine:
         if audio:
             self.audio = audio
         os.chdir(self.rt / "bin")      # some plugins resolve helper files relative to the working dir
+        # per-monitor DPI awareness: Desktop Duplication (DXGI) capture refuses to start without it
+        C.windll.user32.SetProcessDpiAwarenessContext(C.c_void_p(-4))
         if not L.obs_startup(b"en-US", None, None):
             raise RuntimeError("libobs failed to start")
         self.started = True
@@ -132,7 +135,12 @@ class Engine:
         v = self.video
         ovi = O.VideoInfo(b"libobs-d3d11", v.fps, 1, v.base_w, v.base_h, v.out_w, v.out_h, O.VIDEO_NV12, 0, True,
                           v.colorspace, v.range, v.scale)
-        return self.lib.obs_reset_video(C.byref(ovi))
+        rc = self.lib.obs_reset_video(C.byref(ovi))
+        if rc == 0:
+            # libobs starts with both levels at 0, which turns every HDR monitor capture black. 300 nits is OBS Studio's
+            # default; with HDR on, Windows' own SDR brightness keeps the desktop as bright as it looks on screen.
+            self.lib.obs_set_video_levels(winutil.hdr_sdr_white() or 300.0, 1000.0)
+        return rc
 
     def reset_audio(self) -> bool:
         a = self.audio
@@ -332,6 +340,11 @@ class Engine:
 
     def add_item(self, scene, src):
         return self.lib.obs_scene_add(scene, src)
+
+    def fit_item(self, item) -> None:
+        """Scale an item to fit the canvas, centred, whatever size its source is (portrait or 4K monitors)."""
+        self.set_item_xform(item, x=0, y=0, bw=self.video.base_w, bh=self.video.base_h, btype=O.BOUNDS_SCALE_INNER)
+        self.lib.obs_sceneitem_set_bounds_alignment(item, 0)
 
     def item_source(self, item):
         return self.lib.obs_sceneitem_get_source(item)

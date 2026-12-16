@@ -124,6 +124,10 @@ class ClipsPanel(QWidget):
         return w
 
     def refresh_status(self) -> None:
+        if hasattr(self, "screens"):      # the monitor can also be changed in Display Capture's Properties
+            self.screens.blockSignals(True)
+            self.screens.setCurrentIndex(max(0, self.screens.findData(self.c.current_monitor())))
+            self.screens.blockSignals(False)
         st = self.c.status()
         hk = self.c.s["hotkeys"]
         on = st["replay"]
@@ -285,8 +289,9 @@ class ClipsPanel(QWidget):
         screens = QComboBox()
         for sc in self.c.screens():
             screens.addItem(sc["name"], sc["id"])
-        screens.setCurrentIndex(max(0, screens.findData(int(s["monitor"]))))
+        screens.setCurrentIndex(max(0, screens.findData(self.c.current_monitor())))
         screens.currentIndexChanged.connect(lambda i: self._set(monitor=screens.itemData(i)))
+        self.screens = screens
         f.addRow("Screen", screens)
         f.addRow("Capture method", combo([("Automatic", "auto"), ("Windows Graphics Capture", "wgc"), ("Desktop Duplication (DXGI)", "dda")], "capture"))
         f.addRow(check("Show the mouse cursor", "cursor"))
