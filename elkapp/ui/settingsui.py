@@ -1,17 +1,18 @@
-"""Settings dialog: General, Stream, Output (simple/advanced), Audio, Video, Hotkeys, Advanced."""
+"""Settings dialog: General, Stream, Output (Recording and Streaming), Video & audio."""
 from __future__ import annotations
 
 import json
 import webbrowser
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QTimer, Signal, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox,QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
-                               QLineEdit, QListWidget, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+                               QLineEdit, QListWidget, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
 from .. import outputs as OUT
 from ..core import SCALE, SPEAKERS, Core
 from .clipsui import HotkeyEdit
+from .widgets import Bitrate
 
 RESOLUTIONS = ["3840x2160", "2560x1440", "1920x1080", "1600x900", "1280x720", "854x480"]
 HK_LABELS = {"stream": "Start / stop streaming", "record": "Start / stop recording", "replay_toggle": "Start / stop replay buffer",
@@ -45,6 +46,8 @@ def services(core: Core) -> list[str]:
 
 
 class SettingsDialog(QDialog):
+    applied = Signal(bool, bool, bool)      # output, video, audio settings changed
+
     def __init__(self, core: Core, parent=None) -> None:
         super().__init__(parent)
         self.core, self.st = core, core.store
@@ -61,15 +64,32 @@ class SettingsDialog(QDialog):
         bb.accepted.connect(self._ok)
         bb.rejected.connect(self.reject)
         bb.button(QDialogButtonBox.Apply).clicked.connect(self.apply)
-        right.addWidget(bb)
+        self.apply_btn = bb.button(QDialogButtonBox.Apply)
+        self.status = QLabel()
+        self.status.setWordWrap(True)
+        foot = QHBoxLayout()
+        foot.addWidget(self.status, 1)
+        foot.addWidget(bb)
+        right.addLayout(foot)
+        self._calm = QTimer(self)
+        self._calm.setSingleShot(True)
+        self._calm.timeout.connect(self._applied_over)
         root.addLayout(right, 1)
-        for name, fn in (("General", self._general), ("Stream", self._stream), ("Output", self._output), ("Audio", self._audio),
-                         ("Video", self._video), ("Hotkeys", self._hotkeys), ("Advanced", self._advanced)):
-            self.nav.addItem(name)
-            self.stack.addWidget(fn())
+        made = {name: fn() for name, fn in (("App", self._general), ("Stream", self._stream), ("Output", self._output),
+                                            ("Audio", self._audio), ("Video", self._video), ("Hotkeys", self._hotkeys),
+                                            ("Advanced", self._advanced))}
+        for group, names in (("General", ("App", "Hotkeys", "Advanced")), ("Stream", ("Stream",)),
+                             ("Output", ("Output",)), ("Video && audio", ("Video", "Audio"))):
+            self.nav.addItem(group.replace("&&", "&"))
+            if len(names) == 1:
+                self.stack.addWidget(made[names[0]])
+                continue
+            tabs = QTabWidget()
+            for name in names:
+                tabs.addTab(made[name], name)
+            self.stack.addWidget(tabs)
         self.nav.currentRowChanged.connect(self.stack.setCurrentIndex)
         self.nav.setCurrentRow(0)
-        self.restart_needed = False
 
     # ---------------------------------------------------------------- pages
     def _general(self) -> QWidget:
@@ -163,27 +183,36 @@ class SettingsDialog(QDialog):
             self.s_pasted.setText("Copy the Server URL or Stream Key first.")
 
     def _output(self) -> QWidget:
-        w, f = QWidget(), QFormLayout()
-        w.setLayout(f)
         o = self.st["output"]
+        page = QWidget()
+        box = QVBoxLayout(page)
         self.o_mode = QComboBox()
         self.o_mode.addItems(["Simple", "Advanced"])
         self.o_mode.setCurrentIndex(0 if o["mode"] == "simple" else 1)
-        self.o_vb = QSpinBox()
-        self.o_vb.setRange(500, 100000)
-        self.o_vb.setSuffix(" Kbps")
-        self.o_vb.setValue(int(o["stream_bitrate"]))
-        self.o_ab = QComboBox()
-        for b in (96, 128, 160, 192, 256, 320):
-            self.o_ab.addItem(str(b), b)
-        self.o_ab.setCurrentIndex(max(0, self.o_ab.findData(int(o["audio_bitrate"]))))
-        self.o_enc = QComboBox()
-        self.o_enc.addItem("Automatic (hardware first)", "auto")
-        for codec in ("h264", "hevc", "av1"):
-            for e in OUT.available_encoders(self.core.engine, codec):
-                self.o_enc.addItem(OUT.ENC_LABEL.get(e, e), e)
-        self.o_enc.addItem("Software (x264)", "cpu")
-        self.o_enc.setCurrentIndex(max(0, self.o_enc.findData(o["encoder"])))
+        top = QFormLayout()
+        top.addRow("Output mode", self.o_mode)
+        box.addLayout(top)
+        tabs = QTabWidget()
+        tabs.addTab(self._recording(o), "Recording")
+        tabs.addTab(self._streaming(o), "Streaming")
+        box.addWidget(tabs, 1)
+        self.o_adv_note = QLabel("Choose Advanced to set rate control, keyframes, preset and audio tracks.")
+        self.o_adv_note.setStyleSheet("color:#8a9690;")
+        box.addWidget(self.o_adv_note)
+        self.o_mode.currentIndexChanged.connect(self._mode)
+        self._mode()
+        return page
+
+    def _recording(self, o: dict) -> QWidget:
+        w, f = QWidget(), QFormLayout()
+        w.setLayout(f)
+        self.r_enc = self._encoders(o.get("rec_encoder") or o["encoder"])
+        self.o_q = QComboBox()
+        for k, n in (("small", "Small files (6 Mbps)"), ("medium", "Medium (12 Mbps)"),
+                     ("high", "High (20 Mbps)"), ("ultra", "Very high (40 Mbps)")):
+            self.o_q.addItem(n, k)
+        self.o_q.setCurrentIndex(max(0, self.o_q.findData(o["rec_quality"])))
+        self.r_ab = self._audio_kbps(o.get("rec_audio_bitrate") or o["audio_bitrate"])
         self.o_path = QLineEdit(o.get("rec_path") or str(Path.home() / "Videos"))
         pick = QPushButton("Browse")
         pick.clicked.connect(lambda: self._dir(self.o_path))
@@ -194,55 +223,90 @@ class SettingsDialog(QDialog):
         for k in ("mkv", "mp4", "mov"):
             self.o_fmt.addItem(k.upper(), k)
         self.o_fmt.setCurrentIndex(max(0, self.o_fmt.findData(o["rec_format"])))
-        self.o_q = QComboBox()
-        for k, n in (("small", "High quality, medium file size"), ("medium", "Indistinguishable quality, large file size"),
-                     ("high", "Same as stream-grade+ (20 Mbps)"), ("ultra", "Very high (40 Mbps)")):
-            self.o_q.addItem(n, k)
-        self.o_q.setCurrentIndex(max(0, self.o_q.findData(o["rec_quality"])))
         self.o_name = QLineEdit(o["rec_name"])
         self.o_replay = QSpinBox()
         self.o_replay.setRange(5, 1200)
         self.o_replay.setSuffix(" s")
         self.o_replay.setValue(int(o["replay_seconds"]))
-        self.o_rc = QComboBox()
-        self.o_rc.addItems(["CBR", "VBR"])
-        self.o_rc.setCurrentText(o["rate_control"])
-        self.o_key = QSpinBox()
-        self.o_key.setRange(0, 10)
-        self.o_key.setSpecialValueText("Auto")
-        self.o_key.setSuffix(" s")
-        self.o_key.setValue(int(o["keyint"]))
-        self.o_preset = QComboBox()
-        for k, n in (("speed", "Performance (fastest)"), ("balanced", "Balanced"), ("quality", "Quality")):
-            self.o_preset.addItem(n, k)
-        self.o_preset.setCurrentIndex(max(0, self.o_preset.findData(o["preset"])))
+        own_key = o.get("rec_keyint", -1)
+        self.r_rc = self._rate(o.get("rec_rate_control") or "VBR")
+        self.r_key = self._keyint(own_key if own_key >= 0 else o["keyint"])
+        self.r_preset = self._presets(o.get("rec_preset") or o["preset"])
         self.o_tracks = QSpinBox()
         self.o_tracks.setRange(1, 6)
         self.o_tracks.setValue(int(o["tracks"]))
-        f.addRow("Output mode", self.o_mode)
-        f.addRow("Video bitrate (stream)", self.o_vb)
-        f.addRow("Audio bitrate", self.o_ab)
-        f.addRow("Encoder", self.o_enc)
-        f.addRow("Recording path", row)
-        f.addRow("Recording format", self.o_fmt)
-        f.addRow("Recording quality", self.o_q)
-        f.addRow("File name", self.o_name)
-        f.addRow("Replay buffer length", self.o_replay)
-        self.adv_rows = [("Rate control", self.o_rc), ("Keyframe interval", self.o_key), ("Encoder preset", self.o_preset),
-                         ("Audio tracks (recording)", self.o_tracks)]
-        for lab, wd in self.adv_rows:
-            f.addRow(lab, wd)
-        self.o_adv_note = QLabel("Advanced options apply in Advanced mode.")
-        self.o_adv_note.setStyleSheet("color:#8a9690;")
-        f.addRow(self.o_adv_note)
-        self.o_mode.currentIndexChanged.connect(self._mode)
-        self._mode()
+        for label, wd in (("Encoder", self.r_enc), ("Quality", self.o_q), ("Audio bitrate", self.r_ab),
+                          ("Folder", row), ("Format", self.o_fmt), ("File name", self.o_name),
+                          ("Replay buffer length", self.o_replay)):
+            f.addRow(label, wd)
+        self.r_adv = [("Rate control", self.r_rc), ("Keyframe interval", self.r_key), ("Encoder preset", self.r_preset),
+                      ("Audio tracks", self.o_tracks)]
+        for label, wd in self.r_adv:
+            f.addRow(label, wd)
         return w
+
+    def _streaming(self, o: dict) -> QWidget:
+        w, f = QWidget(), QFormLayout()
+        w.setLayout(f)
+        self.o_vb = Bitrate(int(o["stream_bitrate"]), [2500, 3500, 4500, 6000, 8000, 10000, 12000, 16000, 20000],
+                            "Kbps", 500, 100000)
+        self.o_ab = self._audio_kbps(o["audio_bitrate"])
+        self.o_enc = self._encoders(o["encoder"])
+        self.o_rc = self._rate(o["rate_control"])
+        self.o_key = self._keyint(o["keyint"])
+        self.o_preset = self._presets(o["preset"])
+        for label, wd in (("Video bitrate", self.o_vb), ("Audio bitrate", self.o_ab), ("Encoder", self.o_enc)):
+            f.addRow(label, wd)
+        self.s_adv = [("Rate control", self.o_rc), ("Keyframe interval", self.o_key), ("Encoder preset", self.o_preset)]
+        for label, wd in self.s_adv:
+            f.addRow(label, wd)
+        return w
+
+    def _encoders(self, chosen: str) -> QComboBox:
+        c = QComboBox()
+        c.addItem("Automatic (hardware first)", "auto")
+        for codec in ("h264", "hevc", "av1"):
+            for e in OUT.available_encoders(self.core.engine, codec):
+                c.addItem(OUT.ENC_LABEL.get(e, e), e)
+        c.addItem("Processor (CPU)", "cpu")
+        c.setCurrentIndex(max(0, c.findData(chosen)))
+        return c
+
+    def _audio_kbps(self, chosen) -> QComboBox:
+        c = QComboBox()
+        for b in (96, 128, 160, 192, 256, 320):
+            c.addItem(f"{b} Kbps", b)
+        c.setCurrentIndex(max(0, c.findData(int(chosen))))
+        return c
+
+    def _rate(self, chosen: str) -> QComboBox:
+        c = QComboBox()
+        c.addItems(["CBR", "VBR"])
+        c.setCurrentText(chosen)
+        return c
+
+    def _keyint(self, value: int) -> QSpinBox:
+        s = QSpinBox()
+        s.setRange(0, 10)
+        s.setSpecialValueText("Auto")
+        s.setSuffix(" s")
+        s.setValue(int(value))
+        return s
+
+    def _presets(self, chosen: str) -> QComboBox:
+        c = QComboBox()
+        for k, n in (("speed", "Performance (fastest)"), ("balanced", "Balanced"), ("quality", "Quality")):
+            c.addItem(n, k)
+        c.setCurrentIndex(max(0, c.findData(chosen)))
+        return c
 
     def _mode(self) -> None:
         adv = self.o_mode.currentIndex() == 1
-        for _lab, wd in self.adv_rows:
-            wd.setEnabled(adv)
+        for rows in (self.r_adv, self.s_adv):
+            form = rows[0][1].parentWidget().layout()
+            for _label, wd in rows:
+                form.setRowVisible(wd, adv)
+        self.o_adv_note.setVisible(not adv)
 
     def _audio(self) -> QWidget:
         w, f = QWidget(), QFormLayout()
@@ -254,11 +318,8 @@ class SettingsDialog(QDialog):
         self.a_spk = QComboBox()
         self.a_spk.addItems(list(SPEAKERS))
         self.a_spk.setCurrentText(a["speakers"])
-        self.a_mon = QComboBox()
-        self.a_mon.addItem("Default", "default")
         f.addRow("Sample rate", self.a_rate)
         f.addRow("Channels", self.a_spk)
-        f.addRow("Monitoring device", self.a_mon)
         f.addRow(QLabel("Desktop and mic devices are chosen in Audio Mixer > Properties and in the Clips tab."))
         return w
 
@@ -283,7 +344,7 @@ class SettingsDialog(QDialog):
         f.addRow("Output (scaled) resolution", self.v_out)
         f.addRow("Frame rate", self.v_fps)
         f.addRow("Downscale filter", self.v_scale)
-        f.addRow(QLabel("Video changes apply when nothing is streaming or recording."))
+        f.addRow(QLabel("While you stream or record, video changes wait until you stop."))
         return w
 
     def _hotkeys(self) -> QWidget:
@@ -301,13 +362,14 @@ class SettingsDialog(QDialog):
         w, f = QWidget(), QFormLayout()
         w.setLayout(f)
         self.x_prio = QComboBox()
-        self.x_prio.addItems(["Normal", "Below normal (game first)"])
-        self.x_prio.setCurrentIndex(1 if self.st["ui"].get("low_priority") else 0)
-        self.x_prev = QCheckBox("Pause the preview while the window is minimized (saves GPU)")
-        self.x_prev.setChecked(True)
-        self.x_prev.setEnabled(False)
+        for value, text in (("high", "High"), ("normal", "Normal"), ("low", "Below normal (game first)")):
+            self.x_prio.addItem(text, value)
+        ui = self.st["ui"]
+        self.x_prio.setCurrentIndex(self.x_prio.findData(ui.get("priority") or ("low" if ui.get("low_priority") else "normal")))
         f.addRow("Process priority", self.x_prio)
-        f.addRow(self.x_prev)
+        note = QLabel("High can take CPU time away from your game.")
+        note.setStyleSheet("color:#8a9690;")
+        f.addRow(note)
         return w
 
     def _dir(self, edit: QLineEdit) -> None:
@@ -317,10 +379,11 @@ class SettingsDialog(QDialog):
 
     # ---------------------------------------------------------------- apply
     def apply(self) -> None:
-        st, core = self.st, self.core
+        st = self.st
         ui = st["ui"]
+        before = (dict(st["output"]), dict(st["video"]), dict(st["audio"]))
         ui.update(confirm_exit=self.g_confirm.isChecked(), snap=self.g_snap.isChecked(), tray=self.g_tray.isChecked(),
-                  autostart=self.g_start.isChecked(), low_priority=self.x_prio.currentIndex() == 1,
+                  autostart=self.g_start.isChecked(), priority=self.x_prio.currentData(),
                   check_updates=self.g_update.isChecked())
         st.clips["replay"] = self.g_replay.isChecked()
         svc = self.s_service.currentText()
@@ -331,9 +394,10 @@ class SettingsDialog(QDialog):
                  audio_bitrate=self.o_ab.currentData(), encoder=self.o_enc.currentData(), rec_path=self.o_path.text(),
                  rec_format=self.o_fmt.currentData(), rec_quality=self.o_q.currentData(), rec_name=self.o_name.text() or "%CCYY-%MM-%DD %hh-%mm-%ss",
                  replay_seconds=self.o_replay.value(), rate_control=self.o_rc.currentText(), keyint=self.o_key.value(),
-                 preset=self.o_preset.currentData(), tracks=self.o_tracks.value())
-        if self.o_enc.currentData() in ("h264", "hevc", "av1"):
-            o["codec"] = self.o_enc.currentData()
+                 preset=self.o_preset.currentData(), tracks=self.o_tracks.value(),
+                 rec_encoder=self.r_enc.currentData(), rec_audio_bitrate=self.r_ab.currentData(),
+                 rec_rate_control=self.r_rc.currentText(), rec_keyint=self.r_key.value(),
+                 rec_preset=self.r_preset.currentData())
         a = st["audio"]
         a.update(rate=int(self.a_rate.currentText()), speakers=self.a_spk.currentText())
         for k, e in self.hk.items():
@@ -342,16 +406,20 @@ class SettingsDialog(QDialog):
             w, h = (int(x) for x in self.v_out.currentText().lower().split("x"))
         except ValueError:
             w, h = st["video"]["out_w"], st["video"]["out_h"]
-        v = st["video"]
-        changed = (w, h, int(self.v_fps.currentText()), self.v_scale.currentText()) != (v["out_w"], v["out_h"], int(v["fps"]), v["scale"])
-        if changed:
-            if core.streaming or core.recording or core.replay_on:
-                self.restart_needed = True
-            else:
-                v.update(out_w=w, out_h=h, fps=int(self.v_fps.currentText()), scale=self.v_scale.currentText())
-                from dataclasses import replace
-                core.engine.apply_video(replace(core.engine.video, out_w=w, out_h=h, fps=v["fps"], scale=SCALE[v["scale"]]))
+        st["video"].update(out_w=w, out_h=h, fps=int(self.v_fps.currentText()), scale=self.v_scale.currentText())
         st.save()
+        self.applied.emit(before[0] != st["output"], before[1] != st["video"], before[2] != st["audio"])
+
+    def show_applied(self, message: str) -> None:
+        """Say so right in the window: the toast behind a dialog is easy to miss."""
+        self.status.setText("\u2713  " + message)
+        self.status.setStyleSheet("font-weight:600;color:palette(link);")
+        self.apply_btn.setText("\u2713 Applied")
+        self._calm.start(4000)
+
+    def _applied_over(self) -> None:
+        self.status.clear()
+        self.apply_btn.setText("Apply")
 
     def _ok(self) -> None:
         self.apply()

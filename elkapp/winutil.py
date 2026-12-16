@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes as C
 import logging
 import shutil
+import sys
 import threading
 from ctypes import wintypes
 from pathlib import Path
@@ -136,12 +137,37 @@ def free_gb(path: Path) -> float:
         return 999.0
 
 
-def set_priority(below_normal: bool) -> None:
-    """Game-first mode: lower the app's CPU priority so a game always wins."""
+PRIORITY = {"low": 0x4000, "normal": 0x20, "high": 0x80}       # Windows priority classes
+chosen_priority = "normal"                                      # Settings > Advanced > Process priority
+
+
+def set_priority(game_first: bool) -> None:
+    """The chosen priority; game-first recording lowers it so a game always wins."""
     try:
-        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x4000 if below_normal else 0x20)
+        now, put = k32.GetCurrentProcess, k32.SetPriorityClass
+        now.restype = wintypes.HANDLE           # without these the handle is cut to 32 bits and nothing happens
+        put.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        put(now(), PRIORITY["low" if game_first else chosen_priority if chosen_priority in PRIORITY else "normal"])
     except Exception:  # noqa: BLE001
         pass
+
+
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def set_autostart(on: bool) -> None:
+    """Start with Windows, minimized to the tray. Only the installed app registers itself."""
+    if not getattr(sys, "frozen", False):
+        return
+    import winreg
+    try:
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as k:
+            if on:
+                winreg.SetValueEx(k, "Elkk Studio", 0, winreg.REG_SZ, f'"{sys.executable}" --minimized')
+            else:
+                winreg.DeleteValue(k, "Elkk Studio")
+    except OSError:
+        pass                # there was nothing to remove
 
 
 def foreground_name() -> str:

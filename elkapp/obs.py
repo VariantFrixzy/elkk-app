@@ -23,7 +23,7 @@ SPK_MONO, SPK_STEREO, SPK_5_1, SPK_7_1 = 1, 2, 6, 8
 SCALE_BICUBIC, SCALE_BILINEAR, SCALE_LANCZOS, SCALE_AREA = 2, 3, 4, 5
 GS_RGBA, GS_BGRX, GS_BGRA = 3, 4, 5
 GS_LINESTRIP, GS_LINES = 2, 1          # gs_draw_mode: POINTS, LINES, LINESTRIP, TRIS ...
-ORDER_UP, ORDER_DOWN, ORDER_TOP, ORDER_BOTTOM = 1, 2, 3, 4
+ORDER_UP, ORDER_DOWN, ORDER_TOP, ORDER_BOTTOM = 0, 1, 2, 3
 BOUNDS_NONE, BOUNDS_STRETCH, BOUNDS_SCALE_INNER = 0, 1, 2
 EFFECT_SOLID = 3
 SRC_TYPE_INPUT, SRC_TYPE_FILTER, SRC_TYPE_TRANSITION, SRC_TYPE_SCENE = 0, 1, 2, 3
@@ -186,7 +186,7 @@ _SIGS = [
     ("obs_property_list_format", c_int, [P]), ("obs_property_list_item_disabled", c_bool, [P, c_size_t]),
     ("obs_property_text_type", c_int, [P]), ("obs_property_path_type", c_int, [P]),
     ("obs_property_path_filter", c_char_p, [P]), ("obs_property_path_default_path", c_char_p, [P]),
-    ("obs_property_modified", c_bool, [P, P, P]),
+    ("obs_property_modified", c_bool, [P, P]),
     ("obs_property_button_clicked", c_bool, [P, P]),
     ("obs_properties_apply_settings", None, [P, P]),
     # outputs, encoders, services

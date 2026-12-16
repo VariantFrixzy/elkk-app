@@ -36,11 +36,11 @@ def available_encoders(eng: Engine, codec: str) -> list[str]:
 
 
 def pick_encoder(eng: Engine, codec: str, want: str = "auto") -> str | None:
+    if want not in ("auto", "cpu") and want in eng.types("encoder"):
+        return want                     # picked by name: HEVC / AV1 were silently swapped for H.264 before
     have = available_encoders(eng, codec)
     if want == "cpu":
         return next((e for e in have if e in ("obs_x264", "ffmpeg_svt_av1")), None)
-    if want != "auto" and want in have:
-        return want
     return have[0] if have else (available_encoders(eng, "h264") or [None])[0]
 
 
@@ -183,9 +183,9 @@ class Recorder(Output):
     kind = "record"
 
     def build(self, path: Path, enc_id: str, enc_settings: dict, tracks: int = 1, fmt: str = "mkv",
-              scaled=None) -> None:
+              scaled=None, abitrate: int = 160) -> None:
         self.make_video_encoder(enc_id, enc_settings, scaled)
-        self.make_audio_encoders(tracks)
+        self.make_audio_encoders(tracks, abitrate)
         if fmt in ("mp4", "mov"):
             oid, st = ("mp4_output" if fmt == "mp4" else "mov_output"), {"path": str(path)}
         else:
@@ -230,9 +230,9 @@ class ReplayBuffer(Output):
     kind = "replay"
 
     def build(self, folder: Path, seconds: int, enc_id: str, enc_settings: dict, tracks: int = 1, ext: str = "mp4",
-              scaled=None, max_mb: int = 1024) -> None:
+              scaled=None, max_mb: int = 1024, abitrate: int = 160) -> None:
         self.make_video_encoder(enc_id, enc_settings, scaled)
-        self.make_audio_encoders(tracks)
+        self.make_audio_encoders(tracks, abitrate)
         st = {"directory": str(folder), "format": "Replay %CCYY-%MM-%DD %hh-%mm-%ss", "extension": ext,
               "max_time_sec": int(seconds), "max_size_mb": int(max_mb)}
         self.finish_build("replay_buffer", st, tracks)

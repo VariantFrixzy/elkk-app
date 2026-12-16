@@ -21,6 +21,8 @@ W, H, MARGIN, HOLD_MS = 340, 70, 22, 3000
 
 
 def play_sound(error: bool = False) -> None:
+    if look["performance_mode"]:
+        return
     try:
         import winsound
         winsound.PlaySound("SystemHand" if error else "SystemAsterisk", winsound.SND_ALIAS | winsound.SND_ASYNC)

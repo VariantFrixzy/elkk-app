@@ -1,10 +1,12 @@
 """Building blocks of the interface: line icons, the logo, cards, switches, setting rows."""
 from __future__ import annotations
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, QSize, Qt
-from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+import re
+
+from PySide6.QtCore import QByteArray, QEasingCurve, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
+from PySide6.QtWidgets import (QAbstractButton, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy,
                                QSlider, QVBoxLayout, QWidget)
 
 from .smooth import Anim
@@ -15,6 +17,7 @@ ICONS = {
     "studio": '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     "clips": '<rect x="3" y="6" width="12" height="12" rx="2.5"/><path d="M15 10.5l6-3.5v10l-6-3.5"/>',
     "clipsetup": '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+    "updates": '<path d="M20 11a8 8 0 10-2.3 6.2M20 5v6h-6"/>',
     "customize": '<path d="M12 3a9 9 0 100 18c1.5 0 2-1 1.5-2s0-2.5 1.5-2.5h2.5c2 0 3.5-1.5 3.5-4C21 6.8 17 3 12 3z"/><path d="M7.5 11h.01M10 7.5h.01M14.5 7.5h.01"/>',
     "settings": '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>',
     "more": '<path d="M5 12h.01M12 12h.01M19 12h.01"/>',
@@ -146,8 +149,11 @@ def restyle(w: QWidget) -> None:
     w.style().polish(w)
 
 
+REC_RED = "#ff4d4d"         # the record dot stays red in every theme
+
+
 def logo(height: int, small: str = "elkk", big: str = "STUDIO") -> QPixmap:
-    """The E with a two-line word mark, coloured as chosen in Customize."""
+    """The E with a record dot next to it and a two-line word mark, coloured as chosen in Customize."""
     from PySide6.QtGui import QFont, QFontMetrics
     scale = 3
     h = height * scale
@@ -159,8 +165,10 @@ def logo(height: int, small: str = "elkk", big: str = "STUDIO") -> QPixmap:
     fs = QFont("Poppins")
     fs.setPixelSize(int(h * .26))
     fs.setWeight(QFont.DemiBold)
-    tw = max(QFontMetrics(fb).horizontalAdvance(big), QFontMetrics(fs).horizontalAdvance(small)) if big else 0
-    pm = QPixmap(ew + (tw + int(h * .20) if big else 0), h)
+    tw = max(QFontMetrics(fb).horizontalAdvance(big), QFontMetrics(fs).horizontalAdvance(small) + int(h * .80)) if big else 0
+    dot, gap = int(h * .24), int(h * .09)       # the record dot sits at the top right of the E
+    mw = ew + gap + dot
+    pm = QPixmap(mw + (tw + int(h * .20) if big else 0), h)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
@@ -169,14 +177,27 @@ def logo(height: int, small: str = "elkk", big: str = "STUDIO") -> QPixmap:
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 108.9 110.7"><path fill="{col}" stroke="{col}" '
            f'stroke-width="2.6" stroke-linejoin="round" d="{E_PATH}"/></svg>')
     QSvgRenderer(QByteArray(svg.encode())).render(p, QRectF(0, 0, ew, h))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(REC_RED))
+    p.drawEllipse(QRectF(mw - dot, h * .03, dot, dot))
     if big:
-        x = ew + int(h * .12)
+        x = mw + int(h * .12)
         p.setFont(fs)
         p.setPen(QColor(look.logo_color("small")))
         p.drawText(x, int(h * .38), small)
         p.setFont(fb)
         p.setPen(QColor(look.logo_color("big")))
         p.drawText(x, int(h * .86), big)
+        beta = QFont("Poppins")                 # the BETA tag, on the small line above the big word
+        beta.setPixelSize(max(1, int(h * .17)))
+        beta.setWeight(QFont.Bold)
+        bx = x + QFontMetrics(fs).horizontalAdvance(small) + int(h * .14)
+        box = QRectF(bx, h * .12, QFontMetrics(beta).horizontalAdvance("BETA") + h * .14, h * .26)
+        p.setPen(QPen(QColor(look.logo_color("big")), max(1.0, h * .02)))
+        p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(box, box.height() / 2, box.height() / 2)
+        p.setFont(beta)
+        p.drawText(box, Qt.AlignCenter, "BETA")
     p.end()
     pm.setDevicePixelRatio(scale)
     return pm
@@ -234,6 +255,8 @@ class Switch(QCheckBox):
         p.setRenderHint(QPainter.Antialiasing)
         w, h = self.width(), self.height()
         on = self.isChecked()
+        if not self.isEnabled():
+            p.setOpacity(.45)
         p.setPen(QColor(c["accent"] if on else c["line2"]))
         p.setBrush(QColor(c["accent"] if on else c["panel3"]))
         p.drawRoundedRect(QRectF(.5, .5, w - 1, h - 1), h / 2, h / 2)
@@ -242,6 +265,44 @@ class Switch(QCheckBox):
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(c["ink"] if on else c["muted"]))
         p.drawEllipse(QRectF(x, 4, d, d))
+
+
+class Bitrate(QComboBox):
+    """A bitrate: pick one from the list or type your own. With `auto`, 0 means Automatic."""
+    changed = Signal(int)
+
+    def __init__(self, value: int, choices: list[int], unit: str, lo: int, hi: int, auto: bool = False) -> None:
+        super().__init__()
+        self.unit, self.lo, self.hi, self.auto = unit, lo, hi, auto
+        self.setEditable(True)
+        self.setInsertPolicy(QComboBox.NoInsert)
+        self.setCompleter(None)
+        for v in ([0] if auto else []) + choices:
+            self.addItem(self._text(v), v)
+        self.setValue(value)
+        self.activated.connect(lambda _i: self._done())
+        self.lineEdit().editingFinished.connect(self._done)
+
+    def _text(self, v: int) -> str:
+        return "Automatic" if self.auto and not v else f"{v} {self.unit}"
+
+    def value(self) -> int:
+        m = re.match(r"\s*(\d+)", self.currentText())
+        if not m:
+            return 0 if self.auto else self._value
+        v = int(m.group(1))
+        return 0 if self.auto and not v else max(self.lo, min(self.hi, v))
+
+    def setValue(self, v: int) -> None:
+        self._value = int(v)
+        self.setCurrentText(self._text(self._value))
+
+    def _done(self) -> None:
+        v = self.value()
+        new = v != self._value
+        self.setValue(v)
+        if new:
+            self.changed.emit(v)
 
 
 class Card(QFrame):

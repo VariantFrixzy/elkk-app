@@ -126,14 +126,14 @@ class Sounds(QObject):
 
     # ---------------------------------------------------------------- playing
     def play(self, slot: str, force: bool = False) -> None:
-        if not force and (not look["sounds"] or (look["sound_quiet_rec"] and look.busy)):
+        if not force and (not look["sounds"] or look["performance_mode"] or (look["sound_quiet_rec"] and look.busy)):
             return
         self.play_choice(self.choice_for(slot))
 
     def shortcut(self, action: str) -> None:
         """Sound picked for one keyboard shortcut (plays even when interface sounds are off: it is feedback in games)."""
         choice = look["hotkey_sounds"].get(action)
-        if choice and choice != "off":
+        if choice and choice != "off" and not look["performance_mode"]:
             self.play_choice(choice)
 
     def play_choice(self, choice: str) -> bool:
@@ -166,7 +166,8 @@ class Sounds(QObject):
     def music(self, visible: bool) -> None:
         """Background music on repeat, silent when the window is away or a recording runs."""
         name = look["music_file"]
-        want = bool(look["bg_music"] and name and visible and not (look["sound_quiet_rec"] and look.busy)
+        want = bool(look["bg_music"] and name and visible and not look["performance_mode"]
+                    and not (look["sound_quiet_rec"] and look.busy)
                     and (look.files / name).is_file())
         if not want and not self._music:
             return

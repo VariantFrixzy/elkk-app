@@ -1,6 +1,6 @@
 ; Inno Setup script for Elkk Studio (called Elkk App in 1.0.0). Build with tools\build.ps1.
 #ifndef AppVersion
-  #define AppVersion "1.1.0"
+  #define AppVersion "1.2.0"
 #endif
 
 [Setup]
@@ -49,6 +49,8 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Elkk Studio"; ValueData: """{app}\Elkk.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
 
 [Run]
+; Windows caches shortcut icons: ask it to redraw them, or an older logo stays on the desktop
+Filename: "{sys}\ie4uinit.exe"; Parameters: "-show"; Flags: runhidden nowait
 Filename: "{app}\Elkk.exe"; Description: "Start Elkk Studio"; Flags: nowait postinstall skipifsilent
 
 ; after an update started from inside the app (silent setup with /RELAUNCH=1), open it again

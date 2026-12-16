@@ -1,6 +1,6 @@
-# Elkk Studio
+# Elkk Studio (beta)
 
-Elkk Studio is a free, open-source streaming and recording app for Windows 10/11 (64-bit). It has what you expect from OBS Studio (scenes, sources, a live preview you can drag and resize, transitions, filters, an audio mixer, streaming, recording, a replay buffer, a virtual camera and Studio Mode) in the clean look of ELKK Tweaks, with the **ELKK instant-replay clipper** built in. Colour themes, backgrounds, layout, motion, sounds and your own widgets are under Customize. It was called Elkk App in version 1.0.0; settings and clips carry over.
+Elkk Studio is a free, open-source streaming and recording app for Windows 10/11 (64-bit). It has what you expect from OBS Studio (scenes, sources, a live preview you can drag and resize, transitions, filters, an audio mixer, streaming, recording, a replay buffer, a virtual camera and Studio Mode) in the clean look of ELKK Tweaks, with the **ELKK instant-replay clipper** built in. Colour themes, backgrounds, layout, animations and sounds are under Customize. It was called Elkk App in version 1.0.0; settings and clips carry over.
 
 It is not a rebranded copy of OBS. The user interface is written from scratch in Python with Qt for Python (PySide6). The video and audio engine is **libobs**, the same library OBS Studio itself is built on, which Elkk Studio drives through ctypes. The Windows capture, NVENC/x264 encoders, RTMP/SRT outputs and filters are therefore the real, battle-tested OBS code.
 
@@ -11,12 +11,13 @@ Elkk Studio is not affiliated with or endorsed by the OBS Project.
 | Area | What is there |
 | --- | --- |
 | Scenes and sources | Display, window and game capture; video capture device; audio input and output; application audio capture; image; slideshow; media file; text; colour; nested scenes; groups |
-| Preview | Drag, resize, rotate and crop items on the canvas, edge snapping, safe areas, transform dialog, fit/stretch/centre, Studio Mode with a separate program view |
+| Preview | Drag, resize, rotate and crop items on the canvas, edge snapping, safe areas, a screen border, undo/redo and copy/paste with OBS shortcuts, transform dialog, fit/stretch/centre, Studio Mode with a separate program view |
 | Transitions | Cut, Fade, Swipe, Slide, Stinger, Fade to colour, Luma wipe, with a duration |
 | Filters | Colour correction, chroma key, colour key, crop/pad, scroll, sharpen, LUT, noise suppression, gain, compressor, noise gate, limiter and more (every filter libobs offers) |
 | Audio | Mixer with meters, faders, mute, monitoring, advanced audio properties (balance, sync offset, tracks) |
 | Output | Twitch, YouTube, Kick, TikTok and custom RTMP, SRT, recording to MKV/MP4/MOV, replay buffer, virtual camera; NVENC (H.264/HEVC/AV1), Intel QSV, x264 |
-| Settings | Simple and advanced output, audio, video, global hotkeys, profiles, scene collections (import/export), stream key stored encrypted with Windows DPAPI |
+| Settings | Separate Recording and Streaming output (simple and advanced), audio, video, global hotkeys, profiles, scene collections (import/export), stream key stored encrypted with Windows DPAPI |
+| Import | Settings and scenes from OBS Studio and Streamlabs; looks and sounds from ELKK Tweaks (installed or a shared .zip) |
 | Stats | CPU, memory, disk space, FPS, render time, missed and dropped frames, bitrate |
 | Clipper | Instant replay (always recording the last 10-120 seconds), one-key clip save, game auto-detection and per-game folders, clip recording, screenshots, mic gate/denoise, hotbar overlay, toast notifications, clip library with thumbnails, trim/GIF/WebM/TikTok/MP3 export, and a clip editor (cuts, speed, colour, titles, fades, aspect ratio, render) |
 | Updates | The app tells you when a new version is out and installs it from GitHub when you say so (checksum verified). Help, Check for updates. |
@@ -56,7 +57,7 @@ py -m venv .venv
 
 ```powershell
 .venv\Scripts\python tools\make_icon.py
-powershell -File tools\build.ps1 -Version 1.1.0
+powershell -File tools\build.ps1 -Version 1.2.0
 ```
 
 This runs PyInstaller (onedir), copies `runtime\` and libobs' helper programs next to `Elkk.exe`, makes the portable zip and then runs Inno Setup 6 on `installer\elkk.iss` to produce `dist\Elkk-Studio-Setup.exe`.

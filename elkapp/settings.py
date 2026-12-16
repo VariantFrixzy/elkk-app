@@ -34,6 +34,8 @@ DEFAULTS = {
         "stream_bitrate": 6000, "audio_bitrate": 160, "rec_quality": "high", "rec_format": "mkv",
         "rec_path": "", "rec_name": "%CCYY-%MM-%DD %hh-%mm-%ss", "rate_control": "CBR", "keyint": 2,
         "preset": "quality", "tracks": 1, "replay_seconds": 30, "replay_on_start": False,
+        # the recording's own choices; empty / 0 / -1 means "same as the stream" (profiles from before the split)
+        "rec_encoder": "", "rec_audio_bitrate": 0, "rec_rate_control": "VBR", "rec_keyint": -1, "rec_preset": "",
     },
     "stream": {"service": "Custom", "server": "", "key_enc": ""},
     "hotkeys": {"stream": "", "record": "", "replay_toggle": "", "replay_save": "", "vcam": "",
@@ -99,6 +101,16 @@ def unprotect(token: str) -> str:
 def safe_name(s: str, default: str = "Untitled") -> str:
     s = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", str(s)).strip().rstrip(".")
     return s[:80] or default
+
+
+def free_name(name: str, taken: list[str]) -> str:
+    """`name` made safe for a file; a number is added if it is already in use (Windows ignores case)."""
+    base = safe_name(name)
+    used = {t.lower() for t in taken}
+    out, n = base, 2
+    while out.lower() in used:
+        out, n = f"{base[:76]} {n}", n + 1
+    return out
 
 
 # ------------------------------------------------------------------- store

@@ -84,8 +84,9 @@ def main(argv: list[str] | None = None) -> int:
     core.engine.fast_exit = True
     clips = Clips(core)
     win = MainWindow(core, clips)
-    if core.store["ui"].get("below_normal", False):
-        winutil.set_priority(True)
+    ui = core.store["ui"]
+    winutil.chosen_priority = ui.get("priority") or ("low" if ui.get("low_priority") else "normal")
+    winutil.set_priority(False)
     if "--minimized" not in argv:
         win.show()
     else:

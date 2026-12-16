@@ -57,11 +57,9 @@ FX = [("", "Default"), ("none", "None"), ("fade", "Fade"), ("rise", "Rise"), ("d
       ("pop", "Pop")]
 FX_PARTS = [("fx_page", "Pages", "When you change page."), ("fx_card", "Cards", "The boxes on a page."),
             ("fx_popup", "Pop-up windows", "Questions and dialogs."), ("fx_toast", "Notifications", "The messages in the corner.")]
-CURSORS = [("", "Normal"), ("dot", "Dot"), ("ring", "Ring"), ("cross", "Crosshair"), ("star", "Star"), ("own", "Your picture")]
-CLICK_FX = [("", "Off"), ("sparkle", "Sparkle"), ("ripple", "Ripple"), ("confetti", "Confetti")]
 LOGO_PARTS = [("e", "The E", "#9fd18b"), ("small", "Small word", "#95a19d"), ("big", "Big word", "#e8ede9")]
 NAV_PAGES = [("studio", "Studio", "Main"), ("clips", "Clips", "Main"), ("clipsetup", "Clip setup", "Main"),
-             ("customize", "Customize", "Tools"), ("settings", "Settings", "Tools")]
+             ("customize", "Customize", "Tools"), ("updates", "Updates", "Tools"), ("settings", "Settings", "Tools")]
 NOT_HIDEABLE = ("studio", "customize")
 STUDIO_BLOCKS = [("preview", "Preview"), ("actions", "Record and stream buttons"), ("panels", "Scenes, sources and audio")]
 CLIPS_BLOCKS = [("cards", "Replay, record and screenshot"), ("library", "Your clips")]
@@ -80,14 +78,11 @@ DEFAULTS = {
     # background
     "bg_file": "", "bg_dim": 0.55, "bg_blur": 0, "bg_fit": "cover", "bg_zoom": 1.0, "bg_x": 50, "bg_y": 50,
     "bg_still": False, "bg_time": 0.0, "bg_speed": 1.0,
-    # motion and mouse
-    "fx_page": "", "fx_card": "", "fx_popup": "", "fx_toast": "", "cursor_style": "", "cursor_size": 32, "cursor_file": "",
-    "click_fx": "",
+    # motion
+    "fx_page": "", "fx_card": "", "fx_popup": "", "fx_toast": "",
     # sounds (off by default: interface sounds would end up in recordings)
     "sounds": False, "sound_volume": 0.5, "sound_quiet_rec": True, "sound_pack": "soft", "sound_map": {}, "sound_own": {},
     "sound_presets": [], "hotkey_sounds": {}, "bg_music": False, "music_file": "", "music_volume": 0.3,
-    # your own widgets
-    "widgets": [],
 }
 
 
@@ -284,7 +279,7 @@ def qss() -> str:
     r = int(v["ui_radius"])
     rs = max(0, round(r * .72))             # controls are a little less round than cards
     compact = bool(v["compact"])
-    over = bool(v["bg_file"])               # a custom background shows through the panels
+    over = bool(v["bg_file"]) and not v["performance_mode"]     # a custom background shows through the panels
     glass = v["panel_style"] == "glass" and not v["performance_mode"]
     card_a = float(v["ui_card"]) * (0.62 if glass else (0.9 if over else 1.0))
     side_a = 0.6 if glass else (0.82 if over else 1.0)
@@ -308,7 +303,7 @@ QLabel#tag {{ background: {c['panel3']}; color: {c['muted']}; border-radius: 6px
 QLabel#tag[on="true"] {{ background: {c['soft']}; color: {c['accent']}; }}
 QLabel#error {{ color: {c['bad']}; }}
 QPushButton {{ background: {c['panel2']}; border: 1px solid {c['line2']}; border-radius: {rs}px; padding: {pv}px {ph}px; font-weight: 600; }}
-QPushButton:hover {{ background: {c['panel3']}; border-color: {rgba(c['accent'], .45) if v['effects'] else c['line2']}; }}
+QPushButton:hover {{ background: {c['panel3']}; border-color: {rgba(c['accent'], .45) if v['effects'] and not v['performance_mode'] else c['line2']}; }}
 QPushButton:pressed {{ background: {c['panel2']}; }}
 QPushButton:disabled {{ color: {c['dim']}; border-color: {c['line']}; }}
 QPushButton:checked {{ background: {c['soft']}; border-color: {c['accent']}; color: {c['accent']}; }}
@@ -329,6 +324,7 @@ QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
     background: {c['panel2']}; border: 1px solid {c['line2']}; border-radius: {rs}px; padding: {S(5)}px {S(10)}px;
     selection-background-color: {c['accent']}; selection-color: {c['ink']}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {c['accent']}; }}
+QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled {{ color: {c['dim']}; border-color: {c['line']}; }}
 QComboBox::drop-down {{ border: none; width: {S(22)}px; }}
 QComboBox::down-arrow {{ image: url("{arrow}"); width: {S(10)}px; height: {S(10)}px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0; border: none; }}
@@ -362,6 +358,8 @@ QTabBar {{ background: transparent; }}
 QTabBar::tab {{ background: transparent; color: {c['muted']}; border: none; border-radius: {rs}px; padding: {S(7)}px {S(13)}px; margin: 0 2px {S(6)}px 0; font-weight: 600; }}
 QTabBar::tab:hover {{ color: {c['text']}; }}
 QTabBar::tab:selected {{ background: {c['panel3']}; color: {c['text']}; }}
+QTabBar#sub::tab {{ font-weight: 500; font-size: {S(11)}px; padding: {S(4)}px {S(11)}px; }}
+QTabBar#sub::tab:selected {{ background: {c['soft']}; color: {c['accent']}; }}
 QGroupBox {{ background: {card}; border: 1px solid {edge}; border-radius: {r}px; margin-top: {S(20)}px; padding: {S(10)}px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: {S(12)}px; top: 0; color: {c['muted']}; font-weight: 600; }}
 QProgressBar {{ background: {c['panel3']}; border: none; border-radius: {S(4)}px; height: {S(8)}px; text-align: center; }}

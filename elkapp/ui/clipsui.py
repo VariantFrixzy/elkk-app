@@ -8,12 +8,12 @@ from pathlib import Path
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
-                               QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
+                               QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import winutil
 from ..clips import CODECS, CONTAINERS, POPUP_POS, QUALITY, RESOLUTIONS, Clips, ffmpeg_path
 from .looks import CLIPS_BLOCKS, look
-from .widgets import Card, Page, Switch, button, label, paint_icon, pixmap, restyle, row, slider
+from .widgets import Bitrate, Card, Page, Switch, button, label, paint_icon, pixmap, restyle, row, slider
 
 LENGTHS = [15, 30, 60, 120, 180, 300]
 VKNAME = {v: k for k, v in winutil.VK.items()}
@@ -315,6 +315,7 @@ class ClipsPanel(Page):
             return slider(s[key], 0, 2, .05, lambda x, key=key: self._set(**{key: x}), lambda x: f"{round(x * 100)}%", 150)[0]
 
         v = Card("Video")
+        self.vid: dict[str, QComboBox] = {}     # what "Choose quality automatically" decides
         for text, items, key, conv in (
                 ("Resolution", [("720p", "720"), ("1080p", "1080"), ("1440p", "1440"), ("Source", "source")], "res", None),
                 ("Frame rate", [("30", 30), ("60", 60), ("120", 120)], "fps", int),
@@ -322,15 +323,15 @@ class ClipsPanel(Page):
                 ("Codec", [(CODECS[k], k) for k in CODECS], "codec", None),
                 ("File type", [(CONTAINERS[k], k) for k in CONTAINERS], "container", None),
                 ("Encoder", [("Automatic (graphics card first)", "auto"), ("Processor (CPU)", "cpu")], "encoder", None)):
-            v.body.addWidget(row(text, "", combo(items, key, conv or (lambda x: x))))
-        br = QSpinBox()
-        br.setRange(0, 150)
-        br.setSpecialValueText("Automatic")
-        br.setSuffix(" Mbit/s")
-        br.setValue(int(s["bitrate"]))
+            box = combo(items, key, conv or (lambda x: x))
+            if key in ("res", "fps", "quality", "codec"):
+                self.vid[key] = box
+            v.body.addWidget(row(text, "", box))
+        br = Bitrate(int(s["bitrate"]), [6, 10, 16, 20, 30, 40, 50, 80, 100, 150], "Mbit/s", 1, 150, auto=True)
         br.setFixedWidth(look.s(250))
-        br.valueChanged.connect(lambda x: self._set(bitrate=x))
-        v.body.addWidget(row("Bitrate", "", br))
+        br.changed.connect(lambda x: self._set(bitrate=x))
+        self.vid["bitrate"] = br
+        v.body.addWidget(row("Bitrate", "Pick one or type your own.", br))
         screens = QComboBox()
         for sc in self.c.screens():
             screens.addItem(sc["name"], sc["id"])
@@ -342,9 +343,14 @@ class ClipsPanel(Page):
         v.body.addWidget(row("Capture method", "", combo([("Automatic", "auto"), ("Windows Graphics Capture", "wgc"),
                                                           ("Desktop Duplication (DXGI)", "dda")], "capture")))
         check(v, "Show the mouse cursor", "cursor")
-        check(v, "Choose quality automatically", "auto_quality", "Picks what suits this PC.")
-        check(v, "Game-first mode", "perf_mode", "Lightest encoder settings, lower priority.")
+        auto = row("Choose quality automatically", "Picks what suits this PC.",
+                   Switch(bool(s["auto_quality"]), self._set_auto))
+        self.auto_note = auto.findChildren(QLabel)[1]
+        v.body.addWidget(auto)
+        self.perf = Switch(bool(s["perf_mode"]), lambda on: self._set(perf_mode=on))
+        v.body.addWidget(row("Game-first mode", "Lightest encoder settings, lower priority.", self.perf))
         left.addWidget(v)
+        self._show_auto()
 
         a = Card("Sound")
         check(a, "Record game / PC sound", "game_audio")
@@ -448,6 +454,27 @@ class ClipsPanel(Page):
             self._set(folder=d)
             self.folder_edit.setText(d)
             self.refresh_library()
+
+    def _set_auto(self, on: bool) -> None:
+        self._set(auto_quality=on)
+        self._show_auto()
+
+    def _show_auto(self) -> None:
+        """Automatic quality: show what it picked and grey out what it decides."""
+        auto = bool(self.c.s["auto_quality"])
+        shown = self.c.effective() if auto else self.c.s
+        for key, box in self.vid.items():
+            box.blockSignals(True)
+            if key == "bitrate":
+                box.setValue(shown[key])
+            else:
+                box.setCurrentIndex(max(0, box.findData(shown[key])))
+            box.blockSignals(False)
+            box.setEnabled(not auto)
+        self.perf.setCheckedQuiet(bool(shown["perf_mode"]))
+        self.perf.setEnabled(not auto)
+        self.auto_note.setText(f"Picked for this PC: {shown['res']}p, {shown['fps']} fps, {shown['quality']} quality."
+                               if auto else "Picks what suits this PC.")
 
     def _set(self, **kw) -> None:
         if self._loading:

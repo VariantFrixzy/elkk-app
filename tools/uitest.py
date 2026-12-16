@@ -138,6 +138,7 @@ def main() -> int:
     store = Store(out / "data")
     core = Core(store)
     core.start()
+    core.engine.fast_exit = True      # leave the way the app does (main.py)
     clips = Clips(core)
     win = MainWindow(core, clips)
     win.show()

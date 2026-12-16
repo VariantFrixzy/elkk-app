@@ -25,11 +25,13 @@ from .. import obs as O
 from .. import update, winutil
 from ..clips import Clips, describe
 from ..core import Core
+from ..settings import free_name
 from . import dialogs, looks, theme
+from .history import History
 from .appearance import Customize
 from .clipsui import ClipsPanel
 from .editor import EditorWindow
-from .effects import Background, ClickFx, DialogFx, UserWidgets, apply_cursor, cards_in, page_in
+from .effects import Background, DialogFx, cards_in, page_in
 from .looks import NAV_PAGES, NOT_HIDEABLE, STUDIO_BLOCKS, look
 from .mixer import Mixer
 from .overlays import ClipToast, Hotbar
@@ -42,6 +44,8 @@ from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refres
 log = logging.getLogger("elkk")
 SOURCE_URL = "https://github.com/VariantFrixzy/elkk-app"
 OBS_URL = "https://obsproject.com"
+TWEAKS_STORE_URL = "https://apps.microsoft.com/detail/XP9JP766MQJ8G7?mode=direct"
+TWEAKS_DOWNLOAD_URL = "https://elkktweaks.com/download"
 APP_NAME = "Elkk Studio"
 
 
@@ -55,7 +59,7 @@ def app_icon() -> QIcon:
     p.drawRoundedRect(4, 4, 248, 248, 56, 56)
     mark = logo(64, big="")
     w, h = mark.width(), mark.height()
-    k = 176 / max(w, h)
+    k = 204 / max(w, h)
     mark.setDevicePixelRatio(1)
     p.setRenderHint(QPainter.SmoothPixmapTransform)
     p.drawPixmap(int((256 - w * k) / 2), int((256 - h * k) / 2), int(w * k), int(h * k), mark)
@@ -142,7 +146,7 @@ class MainWindow(QMainWindow):
         self.core, self.clips, self.E = core, clips, core.engine
         if look.path != core.store.root / "appearance.json":
             theme.apply(QApplication.instance(), core.store.root)
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowTitle(f"{APP_NAME} {__version__} beta")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(1060, 680)
         self.resize(1360, 860)
@@ -151,6 +155,7 @@ class MainWindow(QMainWindow):
         self._cpu = CpuMeter()
         self._last_bytes = (0, time.monotonic())
         self._was_busy = False
+        self.video_pending = False      # video settings waiting for outputs to stop
         self.kbps = 0.0
         self.page = "studio"
         self.nav_buttons: dict[str, NavButton] = {}
@@ -179,7 +184,7 @@ class MainWindow(QMainWindow):
         self.clips_panel.edit_clip.connect(self.edit_clip)
         self.customize = Customize(self)
         self.pages = {"studio": self.studio_page, "clips": self.clips_panel, "clipsetup": self.clips_panel.setup_page,
-                      "customize": self.customize}
+                      "customize": self.customize, "updates": self._updates_page()}
         for w in self.pages.values():
             self.stack.addWidget(w)
 
@@ -187,8 +192,6 @@ class MainWindow(QMainWindow):
         self._menus()
         self._tray()
 
-        self.clickfx = ClickFx(self)
-        self.widgets = UserWidgets(self.root, self._widgets_moved)
         self.dialog_fx = DialogFx(self._style_window)
         app = QApplication.instance()
         app.installEventFilter(self)
@@ -263,6 +266,8 @@ class MainWindow(QMainWindow):
         self.update_btn.hide()
         v.addWidget(self.update_btn)
         self._checked.connect(self._update_checked)
+        self.tweaks_btn = button("Get ELKK Tweaks", "save", "nav", self.get_tweaks, "Get ELKK Tweaks")
+        v.addWidget(self.tweaks_btn)
         self.more_btn = button("More", "more", "nav")
         v.addWidget(self.more_btn)
         k = QAction(self, shortcut=QKeySequence("Ctrl+K"))
@@ -328,7 +333,6 @@ class MainWindow(QMainWindow):
             b.setChecked(k == key)
             paint_icon(b)
         self._set_preview_on(key == "studio" and self.prev_act.isChecked())
-        self.widgets.set_page(key) if hasattr(self, "widgets") else None
         if animate and key != "studio":
             page_in(page)
             cards_in([c for c in page.findChildren(Card) if c.isVisible()])
@@ -347,13 +351,16 @@ class MainWindow(QMainWindow):
 
     def _search_entries(self) -> list:
         out = [(n, self.open_settings if k == "settings" else (lambda k=k: self.go(k))) for k, n, _ in NAV_PAGES]
-        for tab, words in (("themes", "Color themes Accent color Dark Light Logo colors Day Night theme"),
-                           ("lookfeel", "Font Corner roundness Card opacity Sidebar width Animation speed App size Compact High contrast Performance mode"),
-                           ("layout_", "Sidebar pages Slim sidebar Pin Studio page order Status card"),
+        for tab, words in (("themes", "Color themes Accent color Dark Light Logo colors"),
+                           ("schedule", "Day Night theme Theme while playing"),
+                           ("lookfeel", "Font Corner roundness Card opacity App size Compact High contrast Panel style"),
                            ("background", "Background picture video Blur Darken"),
-                           ("motion", "Animations Cursor Click effect Pop-up windows"),
-                           ("sound", "Sounds Music Shortcut sounds Sound library"),
-                           ("mine", "My widgets Clock Picture Link Text"),
+                           ("sidebar", "Sidebar pages Slim sidebar width Pin Status card Search"),
+                           ("pages", "Studio Clips page order"),
+                           ("motion", "Animations Animation speed Visual effects Performance mode Pop-up windows"),
+                           ("sound", "Interface sounds Volume"),
+                           ("keysounds", "Shortcut sounds"),
+                           ("music", "Music Sound library"),
                            ("share", "Share Export Import friend")):
             out.append((words, lambda t=tab: (self.go("customize"), self.customize.open_tab(t))))
         out += [("Record recording", lambda: self.go("studio")), ("Stream live TikTok Twitch YouTube", self.open_settings),
@@ -532,11 +539,40 @@ class MainWindow(QMainWindow):
         m.addAction("Open the data folder", lambda: os.startfile(str(self.core.store.root)))
         m.addAction("Open the log file", self._open_log)
 
+        self.history = History(self.E)
+        self.edit_prev.edited.connect(self.checkpoint)
+        self.history_timer = QTimer(self)           # catches every other change: eye, lock, order, menus
+        self.history_timer.timeout.connect(self.checkpoint)
+        self.history_timer.start(400)
+        e = menu.addMenu("Edit")
+        for text, fn, keys in (("Undo", self.undo, ("Ctrl+Z",)), ("Redo", self.redo, ("Ctrl+Y", "Ctrl+Shift+Z")),
+                               (None, None, ()), ("Copy", self.copy_items, ("Ctrl+C",)),
+                               ("Paste (same source)", self.paste_items, ("Ctrl+V",)),
+                               ("Paste a duplicate", lambda: self.paste_items(True), ("Ctrl+Shift+V",)),
+                               ("Select all", self.select_all, ("Ctrl+A",)),
+                               ("Deselect", lambda: self.edit_prev.select([]), ("Esc",)),
+                               (None, None, ()), ("Move up", lambda: self.order(O.ORDER_UP), ("Ctrl+Up",)),
+                               ("Move down", lambda: self.order(O.ORDER_DOWN), ("Ctrl+Down",)),
+                               ("Move to top", lambda: self.order(O.ORDER_TOP), ("Ctrl+Home",)),
+                               ("Move to bottom", lambda: self.order(O.ORDER_BOTTOM), ("Ctrl+End",)),
+                               (None, None, ()), ("Edit transform...", self.t_edit, ("Ctrl+E",)),
+                               ("Reset transform", self.t_reset, ("Ctrl+R",)), ("Fit to screen", self.t_fit, ("Ctrl+F",)),
+                               ("Stretch to screen", self.t_stretch, ("Ctrl+S",)),
+                               ("Center to screen", self.t_center, ("Ctrl+D",))):
+            if text is None:
+                e.addSeparator()
+                continue
+            a = e.addAction(text)
+            a.triggered.connect(lambda _=False, fn=fn: fn())
+            a.setShortcuts([QKeySequence(k) for k in keys])
+            a.setShortcutContext(Qt.WidgetWithChildrenShortcut)     # only on the Studio page
+            self.studio_page.addAction(a)
+
         m = menu.addMenu("Source")
-        rename = m.addAction("Rename source", self.rename_item, QKeySequence("F2"))
+        rename = m.addAction("Rename source", self.rename_selected, QKeySequence("F2"))
         m.addAction("Source properties", self.open_properties)
         m.addAction("Filters", self.open_filters)
-        remove = m.addAction("Remove source", self.remove_items, QKeySequence("Delete"))
+        remove = m.addAction("Remove source", self.remove_selected, QKeySequence("Delete"))
         m.addSeparator()
         self.tmenu = m.addMenu("Transform")
         self._transform_menu(self.tmenu)
@@ -559,7 +595,9 @@ class MainWindow(QMainWindow):
         self.prev_act.toggled.connect(self._preview_enabled)
         m.addAction(self.prev_act)
         m.addAction("Performance details", self.show_stats)
-        m.addAction("Always on top", self._on_top).setCheckable(True)
+        top = m.addAction("Always on top")
+        top.setCheckable(True)
+        top.toggled.connect(self._on_top)
 
         self.menu_profile = menu.addMenu("Profiles")
         self.menu_profile.aboutToShow.connect(self._fill_profiles)
@@ -572,6 +610,7 @@ class MainWindow(QMainWindow):
         m.addAction("Install export tools (clip trimming, GIF, thumbnails)", lambda: self.clips.install_tools())
 
         m = menu.addMenu("Help")
+        m.addAction("Keyboard shortcuts", self.show_shortcuts)
         m.addAction("Source code", lambda: webbrowser.open(SOURCE_URL))
         m.addAction("OBS Studio (the engine)", lambda: webbrowser.open(OBS_URL))
         m.addAction("Check for updates", lambda: self.check_updates(manual=True))
@@ -580,6 +619,83 @@ class MainWindow(QMainWindow):
         for text, fn, key in (("Settings", self.open_settings, "Ctrl+,"), ("Exit", self.quit, "Ctrl+Q")):
             self.addAction(menu.addAction(text, fn, QKeySequence(key)))
         self.more_btn.clicked.connect(lambda: menu.exec(self.more_btn.mapToGlobal(self.more_btn.rect().topRight())))
+
+    def get_tweaks(self) -> None:
+        box = QMessageBox(self)
+        box.setWindowTitle("Get ELKK Tweaks")
+        box.setText("<b>ELKK Tweaks</b><br>Our Windows tweaking app. Pick how you want to get it.")
+        store = box.addButton("Microsoft Store", QMessageBox.ActionRole)
+        direct = box.addButton("Download for Windows", QMessageBox.ActionRole)
+        box.addButton(QMessageBox.Cancel)
+        box.exec()
+        url = {store: TWEAKS_STORE_URL, direct: TWEAKS_DOWNLOAD_URL}.get(box.clickedButton())
+        if url:
+            webbrowser.open(url)
+
+    # ---------------- undo / redo, copy / paste
+    def checkpoint(self) -> None:
+        """Remember what the scene looks like now; a change since last time becomes one undo step."""
+        if QApplication.activeModalWidget() or self.edit_prev._drag:
+            return
+        self.history.checkpoint(self.edit_name(), self.core.store.cfg.get("collection"))
+
+    def undo(self, redo: bool = False) -> None:
+        self.checkpoint()
+        scene = self.history.step(redo)
+        if scene is None:
+            return
+        self.edit_prev.select([], emit=False)
+        if scene != self.edit_name():
+            self.core.set_scene(scene, animate=False)
+            self.refresh_scenes()
+        self.refresh_sources()
+
+    def redo(self) -> None:
+        self.undo(True)
+
+    def copy_items(self) -> None:
+        if self.selected_items():
+            self.history.copy(self.selected_items())
+
+    def paste_items(self, duplicate: bool = False) -> None:
+        self.checkpoint()
+        made = self.history.paste(self.edit_name(), duplicate)
+        if made:
+            self.edit_prev.select(made, emit=False)
+            self.E.release_items(made)
+            self.refresh_sources()
+            self.checkpoint()
+
+    def select_all(self) -> None:
+        src = self._scene_ptr()
+        if not src:
+            return
+        items = self.E.items(self.E.scene_of(src))
+        self.edit_prev.select(items)
+        self.E.release_items(items)
+        self.E.release(src)
+
+    def rename_selected(self) -> None:
+        if self.scene_list.hasFocus():
+            self._rename_scene()
+        else:
+            self.rename_item()
+
+    def remove_selected(self) -> None:
+        if self.scene_list.hasFocus():
+            self.remove_scene()
+        else:
+            self.remove_items()
+
+    def show_shortcuts(self) -> None:
+        rows = (("Undo / redo", "Ctrl+Z / Ctrl+Y"), ("Copy / paste", "Ctrl+C / Ctrl+V"), ("Paste a duplicate", "Ctrl+Shift+V"),
+                ("Remove / rename", "Delete / F2"), ("Select all / none", "Ctrl+A / Esc"), ("Nudge (10 px)", "Arrows (Shift+Arrows)"),
+                ("Move up / down", "Ctrl+Up / Ctrl+Down"), ("Move to top / bottom", "Ctrl+Home / Ctrl+End"),
+                ("Edit / reset transform", "Ctrl+E / Ctrl+R"), ("Fit / stretch / center", "Ctrl+F / Ctrl+S / Ctrl+D"),
+                ("Crop", "Alt+drag a handle"), ("Stretch freely", "Shift+drag a corner"), ("Search", "Ctrl+K"),
+                ("Settings / exit", "Ctrl+, / Ctrl+Q"))
+        QMessageBox.information(self, "Keyboard shortcuts", "<table cellpadding=4>" + "".join(
+            f"<tr><td>{a}</td><td><b>{b}</b></td></tr>" for a, b in rows) + "</table>")
 
     def _transform_menu(self, m: QMenu) -> None:
         for text, fn in (("Reset transform", self.t_reset), ("Edit transform...", self.t_edit), (None, None),
@@ -639,7 +755,39 @@ class MainWindow(QMainWindow):
         sounds.play("error" if kind == "error" else "notify")
 
     # ================================================================ updates
+    def _updates_page(self) -> QWidget:
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(24, 20, 24, 20)
+        outer.addWidget(label("Updates", "h1"))
+        card = Card(f"Elkk Studio {__version__} beta")
+        self.update_state = label("Not checked yet.", "muted", wrap=True)
+        card.body.addWidget(self.update_state)
+        row = QHBoxLayout()
+        row.addWidget(button("Check for updates", "updates", "", lambda: self.check_updates(manual=True)))
+        self.update_now = button("Update", "save", "primary", self._offer_update)
+        self.update_now.hide()
+        row.addWidget(self.update_now)
+        row.addWidget(button("What's new", "", "", lambda: webbrowser.open(update.PAGE)))
+        row.addStretch()
+        card.body.addLayout(row)
+        auto = QHBoxLayout()
+        self.update_auto = Switch(bool(self.core.store["ui"].get("check_updates", True)), self._set_auto_update)
+        auto.addWidget(self.update_auto)
+        auto.addWidget(label("Check for new versions automatically"))
+        auto.addStretch()
+        card.body.addLayout(auto)
+        outer.addWidget(card)
+        outer.addStretch()
+        return page
+
+    def _set_auto_update(self, on: bool) -> None:
+        self.core.store["ui"]["check_updates"] = bool(on)
+        self.core.store.save()
+
     def check_updates(self, manual: bool = False) -> None:
+        self.update_state.setText("Checking...")
+
         def work() -> None:
             try:
                 found = update.check(__version__)
@@ -649,6 +797,15 @@ class MainWindow(QMainWindow):
         threading.Thread(target=work, daemon=True).start()
 
     def _update_checked(self, found, manual: bool) -> None:
+        if isinstance(found, Exception):
+            self.update_state.setText("Could not check for updates. Is the internet connected?")
+        elif found:
+            self.update_state.setText(f"Version {found['version']} is ready.")
+            self.update_now.setText(f"  Update to {found['version']}")
+            self.update_now.show()
+        else:
+            self.update_state.setText("You have the newest version.")
+            self.update_now.hide()
         if isinstance(found, Exception):
             log.info("update check failed: %s", found)
             if manual:
@@ -733,11 +890,13 @@ class MainWindow(QMainWindow):
 
     # ================================================================ look
     def _look_changed(self, key: str) -> None:
-        if key.startswith(("fx_", "sound", "hotkey_sounds", "click_fx", "day_", "night_")) and key not in ("day_skin", "night_skin"):
+        if key.startswith(("fx_", "sound", "hotkey_sounds", "day_", "night_")) and key not in ("day_skin", "night_skin"):
             return
         if key in ("music_file", "bg_music", "music_volume"):
             sounds.music(self.isVisible())
             return
+        if key == "performance_mode":
+            sounds.music(self.isVisible())
         self._look_timer.start(60)      # sliders send many changes: apply once
 
     def apply_look(self) -> None:
@@ -755,6 +914,7 @@ class MainWindow(QMainWindow):
         self.search.setVisible(bool(look["show_search"]) and not slim)
         self.status_card.setVisible(bool(look["show_status"]) and not slim)
         self.more_btn.setText("" if slim else "  More")
+        self.tweaks_btn.setText("" if slim else "  Get ELKK Tweaks")
         self._label_update()
         self._build_nav()
         for card in self.findChildren(Card):
@@ -766,8 +926,6 @@ class MainWindow(QMainWindow):
         refresh_icons(self)
         self.refresh_tree_icons()
         self.root.load()
-        apply_cursor(self)
-        self.widgets.set_page(self.page)
         icon = app_icon()
         self.setWindowIcon(icon)
         self.tray.setIcon(icon)
@@ -793,20 +951,12 @@ class MainWindow(QMainWindow):
 
     def set_perf_mode(self, on: bool) -> None:
         self.clips.update({"perf_mode": on})
-
-    def move_widgets(self) -> None:
-        self.go("studio")
-        self.widgets.set_edit(True)
-
-    def _widgets_moved(self) -> None:
-        self.go("customize")
+        self.clips_panel.perf.setCheckedQuiet(on)
 
     def eventFilter(self, obj, e) -> bool:
         t = e.type()            # sees every event in the app: keep the common path short
         if t == QEvent.Show:
             self.dialog_fx.eventFilter(obj, e)
-        elif t == QEvent.MouseButtonPress and isinstance(obj, QWidget) and obj.window() is self:
-            self.clickfx.burst(self.mapFromGlobal(e.globalPosition().toPoint()))
         elif t == QEvent.MouseButtonRelease and isinstance(obj, QAbstractButton):
             if isinstance(obj, Switch):
                 sounds.play("off" if obj.isChecked() else "on")     # state flips right after this
@@ -960,6 +1110,7 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Remove scene", "You need at least one scene.")
             return
         if QMessageBox.question(self, "Remove scene", f"Remove the scene '{name}' and its items?") == QMessageBox.Yes:
+            self.history.clear()
             self.edit_prev.set_scene(None)
             self.core.remove_scene(name)
             if self.core.studio:
@@ -967,6 +1118,7 @@ class MainWindow(QMainWindow):
             self.refresh_all()
 
     def _rename_scene(self) -> None:
+        self.history.clear()
         it = self.scene_list.currentItem()
         if not it:
             return
@@ -1078,10 +1230,13 @@ class MainWindow(QMainWindow):
             return
         if QMessageBox.question(self, "Remove source", f"Remove {len(sel)} source(s) from this scene?") != QMessageBox.Yes:
             return
+        self.checkpoint()
         for it in sel:
+            self.history.remember(self.E.item_source(it))     # so Ctrl+Z can bring it back
             self.E.lib.obs_sceneitem_remove(it)
         self.edit_prev.select([], emit=False)
         self.refresh_sources()
+        self.checkpoint()
 
     def order(self, mv: int) -> None:
         for it in self.selected_items():
@@ -1407,9 +1562,12 @@ class MainWindow(QMainWindow):
         self._set_preview_on(shown and self.page == "studio" and self.prev_act.isChecked())
         self.root.set_active(shown)
         look.busy = bool(c.recording or c.streaming or c.replay_on)
-        if look.busy and not self._was_busy:
-            sounds.play("apply", force=look["sounds"] and not look["sound_quiet_rec"])
+        if look.busy and not self._was_busy and look["sounds"] and not look["performance_mode"]:
+            sounds.play("apply", force=True)        # the one sound "silent while recording" lets through
         self._was_busy = look.busy
+        if self.video_pending and self.core.apply_video_settings():
+            self.video_pending = False
+            self.notify("Video settings applied.")
         sounds.music(shown)
         st = c.stats()
         now = time.monotonic()
@@ -1496,14 +1654,19 @@ class MainWindow(QMainWindow):
         self.clips.stop_replay()
         self.core.store.save()
         self.core.store.load_profile(n)
-        QMessageBox.information(self, "Profile", f"Switched to '{n}'. Restart {APP_NAME} to apply video settings from this profile.")
+        self._profile_changed()
+
+    def _profile_changed(self) -> None:
+        self._settings_applied(True, True, True)        # video, shortcuts, priority and outputs, right away
         self.clips_panel.refresh_status()
-        self.apply_hotkeys()
+        self.notify(f"Using the profile '{self.core.store.cfg['profile']}'.")
 
     def _new_profile(self, copy: bool) -> None:
         name, ok = QInputDialog.getText(self, "Profile", "Profile name:")
         if ok and name.strip():
-            self.core.store.new_profile(name.strip(), copy_from="x" if copy else None)
+            self.core.store.save()
+            self.core.store.new_profile(free_name(name, self.core.store.profiles()), copy_from="x" if copy else None)
+            self._profile_changed()
 
     def _remove_profile(self) -> None:
         st = self.core.store
@@ -1514,6 +1677,7 @@ class MainWindow(QMainWindow):
             other = next(n for n in st.profiles() if n != cur)
             st.load_profile(other)
             st.delete_profile(cur)
+            self._profile_changed()
 
     def _export_profile(self) -> None:
         p, _ = QFileDialog.getSaveFileName(self, "Export profile", f"{self.core.store.cfg['profile']}.json", "JSON (*.json)")
@@ -1524,11 +1688,13 @@ class MainWindow(QMainWindow):
     def _import_profile(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, "Import profile", "", "JSON (*.json)")
         if p:
-            name = Path(p).stem
+            self.core.store.save()
+            name = free_name(Path(p).stem, self.core.store.profiles())
             dst = self.core.store.profile_path(name)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(p, dst)
             self.core.store.load_profile(name)
+            self._profile_changed()
 
     def _fill_collections(self) -> None:
         m, st = self.menu_coll, self.core.store
@@ -1564,9 +1730,10 @@ class MainWindow(QMainWindow):
         if not (ok and name.strip()):
             return
         self.core.save_collection()
+        name = free_name(name, self.core.store.collections())
         if dup:
-            shutil.copy2(self.core.collection_path(), self.core.store.collection_path(name.strip()))
-        self._switch_collection_force(name.strip())
+            shutil.copy2(self.core.collection_path(), self.core.store.collection_path(name))
+        self._switch_collection_force(name)
 
     def _switch_collection_force(self, n: str) -> None:
         self.edit_prev.set_scene(None)
@@ -1596,19 +1763,62 @@ class MainWindow(QMainWindow):
     def _import_collection(self) -> None:
         p, _ = QFileDialog.getOpenFileName(self, "Import collection", "", "JSON (*.json)")
         if p:
-            name = Path(p).stem
-            shutil.copy2(p, self.core.store.collection_path(name))
+            self.core.save_collection()
+            name = free_name(Path(p).stem, self.core.store.collections())
+            dst = self.core.store.collection_path(name)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(p, dst)
             self._switch_collection_force(name)
 
     # ================================================================ misc
     def open_settings(self) -> None:
         d = SettingsDialog(self.core, self)
+        d.applied.connect(lambda *changed: d.show_applied(self._settings_applied(*changed)))
         d.exec()
-        if d.restart_needed:
-            QMessageBox.information(self, APP_NAME, "Video changes will apply after you stop streaming/recording and reopen Settings.")
-        self.edit_prev.snap = bool(self.core.store["ui"].get("snap", True))
+
+    def _settings_applied(self, output: bool, video: bool, audio: bool) -> str:
+        """Apply and OK both land here, so everything takes effect straight away."""
+        c, ui = self.core, self.core.store["ui"]
+        self.edit_prev.snap = bool(ui.get("snap", True))
+        self.update_auto.setChecked(bool(ui.get("check_updates", True)))
         self.apply_hotkeys()
+        winutil.set_autostart(bool(ui.get("autostart", False)))
+        winutil.chosen_priority = ui.get("priority", "normal")
+        winutil.set_priority(bool(c.replay_on and self.clips.effective().get("perf_mode")))
+
+        # A running replay buffer keeps its old settings (and blocks video changes), so it is restarted.
+        replay = ""
+        if c.replay_on and not (c.streaming or c.recording or c.vcam_on):
+            if video:
+                replay = "clips" if self.clips._wanted else "basic"
+            elif output and not self.clips._wanted:
+                replay = "basic"
+        if replay == "clips":
+            self.clips.stop_replay()
+        elif replay:
+            c.replay.destroy()
+            c.replay = None
+        fps = int(c.store["video"]["fps"])
+        if video and fps in (30, 60, 120):          # one canvas, one frame rate: Clips follows
+            self.clips.s["fps"] = fps
+            self.clips.store.save()
+        self.video_pending = not c.apply_video_settings()
+        if replay == "clips":
+            self.clips.start_replay()
+        elif replay:
+            c.start_replay_basic()
+
         self.clips_panel.refresh_status()
+        notes = []
+        if self.video_pending:
+            notes.append("Video changes start when you stop streaming, recording and the virtual camera.")
+        if output and (c.streaming or c.recording):
+            notes.append("Output changes are used from the next start.")
+        if audio:
+            notes.append("Sample rate and channels change after you restart Elkk Studio.")
+        msg = " ".join(["Settings applied."] + notes)
+        self.notify(msg)
+        return msg
 
     def _open_log(self) -> None:
         p = self.core.store.root / "logs" / "elkk.log"
@@ -1617,7 +1827,7 @@ class MainWindow(QMainWindow):
 
     def about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}", (
-            f"<h3>{APP_NAME} {__version__}</h3>"
+            f"<h3>{APP_NAME} {__version__} (beta)</h3>"
             "<p>Streaming and recording with a built-in instant-replay clipper.</p>"
             "<p>Built on <b>libobs from OBS Studio</b> (GPL-2.0-or-later): "
             f"<a href='{OBS_URL}'>obsproject.com</a>. OBS Studio is a project of the OBS Project contributors; "

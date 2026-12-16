@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import logging
+import json
 import queue
 import re
 import time
+from dataclasses import replace
 from pathlib import Path
 
 from . import obs as O
@@ -73,13 +75,24 @@ class Core:
         self.store.save()
         self.engine.shutdown()
 
+    def apply_video_settings(self) -> bool:
+        """Put the saved video settings on the canvas. False: an output is running, so they have to wait."""
+        v = self.store["video"]
+        want = replace(self.engine.video, out_w=int(v["out_w"]), out_h=int(v["out_h"]), fps=int(v["fps"]),
+                       scale=SCALE.get(v["scale"], O.SCALE_BICUBIC))
+        if want == self.engine.video:
+            return True
+        if self.streaming or self.recording or self.replay_on or self.vcam_on:
+            return False
+        return self.engine.apply_video(want) == 0
+
     # ---------------------------------------------------------------- collections
     def collection_path(self) -> Path:
         return self.store.collection_path(self.store.cfg.get("collection", "Default"))
 
     def save_collection(self) -> None:
         E = self.engine
-        extra = {"current_scene": self.scene_name, "scene_order": "\n".join(self.ordered_scenes())}
+        extra = {"current_scene": self.scene_name, "scene_order": "\n".join(self.ordered_scenes()), "audio_ok": "1"}
         for ch in range(1, 5):
             s = E.lib.obs_get_output_source(ch)
             if s:
@@ -103,12 +116,7 @@ class Core:
             except (OSError, ValueError):
                 raw = {}
             self.scene_order = [x for x in str(raw.get("scene_order", "")).split("\n") if x]
-            for ch in range(1, 5):
-                nm = raw.get(f"chan{ch}")
-                s = E.get_source(nm) if nm else None
-                if s:
-                    L.obs_set_output_source(ch, s)
-                    E.release(s)
+            self._load_global_audio(raw)
         if meta.get("transition"):
             E.set_transition(meta["transition"], meta.get("transition_ms", 300))
         scenes = E.scenes()
@@ -120,6 +128,35 @@ class Core:
         self._fit_displays()
         want = meta.get("current") if meta.get("current") in names else names[0]
         self.set_scene(want, animate=False)
+
+    def _load_global_audio(self, raw: dict) -> None:
+        """Desktop audio and mic belong to no scene, so libobs has already dropped them: load each one again."""
+        E, L = self.engine, self.engine.lib
+        saved = {s.get("name"): s for s in raw.get("sources") or [] if isinstance(s, dict)}
+        found = 0
+        for ch in range(1, 5):
+            name = raw.get(f"chan{ch}")
+            if not name:
+                continue
+            src = E.get_source(name)
+            if not src and name in saved:
+                data = L.obs_data_create_from_json(json.dumps(saved[name]).encode("utf-8"))
+                src = L.obs_load_source(data)
+                E.release_data(data)
+            if src:
+                L.obs_set_output_source(ch, src)        # the channel keeps it alive
+                E.release(src)
+                found += 1
+        # Versions up to 1.1.0 lost both devices on the first restart and then saved without them: put them back once.
+        if not found and not raw.get("audio_ok") and not any(str(s.get("id", "")).startswith("wasapi_") for s in saved.values()):
+            self._add_global_audio()
+
+    def _add_global_audio(self) -> None:
+        E, L = self.engine, self.engine.lib
+        for ch, kind, name in ((1, "wasapi_output_capture", STD_DESKTOP), (2, "wasapi_input_capture", STD_MIC)):
+            src = E.create_source(kind, name, {"device_id": "default"})
+            L.obs_set_output_source(ch, src)
+            E.release(src)
 
     def _fit_displays(self) -> None:
         """Version 1.0.0 added display captures unscaled, cutting off other sizes. Fit the ones never moved by hand."""
@@ -143,12 +180,7 @@ class Core:
                                                                 "capture_cursor": True})
         E.fit_item(E.add_item(scene, cap))
         E.release(cap)
-        desk = E.create_source("wasapi_output_capture", STD_DESKTOP, {"device_id": "default"})
-        L.obs_set_output_source(1, desk)
-        E.release(desk)
-        mic = E.create_source("wasapi_input_capture", STD_MIC, {"device_id": "default"})
-        L.obs_set_output_source(2, mic)
-        E.release(mic)
+        self._add_global_audio()
         L.obs_scene_release(scene)
 
     # ---------------------------------------------------------------- scenes
@@ -259,23 +291,39 @@ class Core:
         return new
 
     # ---------------------------------------------------------------- outputs
-    def _out_cfg(self) -> dict:
-        return self.store["output"]
+    def _out_cfg(self, kind: str = "stream") -> dict:
+        """The Output settings for the stream or for the recording (each has its own page)."""
+        o = dict(self.store["output"])
+        if kind == "record":
+            for key in ("encoder", "audio_bitrate", "preset"):
+                o[key] = o.get("rec_" + key) or o.get(key)
+            o["rate_control"] = o.get("rec_rate_control") or "VBR"
+            if o.get("rec_keyint", -1) >= 0:
+                o["keyint"] = o["rec_keyint"]
+        if o.get("mode") != "advanced":         # Simple: sensible values
+            o.update(rate_control="CBR" if kind == "stream" else "VBR", keyint=2, preset="quality", tracks=1)
+        return o
 
     def rec_dir(self) -> Path:
         p = Path(self._out_cfg().get("rec_path") or default_videos())
         p.mkdir(parents=True, exist_ok=True)
         return p
 
-    def _encoder_for(self, bitrate: int, rc: str | None = None, light: bool = False):
-        o = self._out_cfg()
+    def _encoder_for(self, bitrate: int, kind: str = "stream", light: bool = False):
+        o = self._out_cfg(kind)
         enc = OUT.pick_encoder(self.engine, o.get("codec", "h264"), o.get("encoder", "auto"))
         if not enc:
             raise RuntimeError("No video encoder is available on this PC.")
         preset = PRESET2.get(o.get("preset", "quality"), "p5")
-        st = OUT.video_encoder_settings(enc, bitrate, rc=rc or o.get("rate_control", "CBR"), keyint=int(o.get("keyint", 2)), light=light)
+        st = OUT.video_encoder_settings(enc, bitrate, rc=o.get("rate_control", "CBR"), keyint=int(o.get("keyint", 2)), light=light)
         if "nvenc" in enc and not light:
             st["preset2"] = preset
+        elif not light:                     # the same three choices for CPU and Intel encoders
+            how = o.get("preset", "quality")
+            if enc == "obs_x264":
+                st["preset"] = {"speed": "ultrafast", "balanced": "veryfast", "quality": "faster"}.get(how, "veryfast")
+            elif "qsv" in enc:
+                st["target_usage"] = {"speed": "speed", "balanced": "balanced", "quality": "quality"}.get(how, "balanced")
         return enc, st
 
     @property
@@ -323,15 +371,16 @@ class Core:
             return True, "Already recording."
         if winutil.free_gb(self.rec_dir()) < 1.0:
             return False, "Less than 1 GB free. Free up space before recording."
-        o = self._out_cfg()
+        o = self._out_cfg("record")
         fmt = o.get("rec_format", "mkv")
         path = path or self.rec_dir() / f"{fmt_name(o.get('rec_name', '%CCYY-%MM-%DD %hh-%mm-%ss'))}.{fmt}"
         try:
-            enc, st = self._encoder_for(REC_BITRATE.get(o.get("rec_quality", "high"), 20000), rc="VBR")
+            enc, st = self._encoder_for(REC_BITRATE.get(o.get("rec_quality", "high"), 20000), "record")
             if self.record:
                 self.record.destroy()
             self.record = OUT.Recorder(self.engine, self.events, "Elkk recording")
-            self.record.build(path, enc, st, tracks=max(1, int(o.get("tracks", 1))), fmt=fmt)
+            self.record.build(path, enc, st, tracks=max(1, int(o.get("tracks", 1))), fmt=fmt,
+                              abitrate=int(o["audio_bitrate"]))
         except Exception as e:  # noqa: BLE001
             return False, str(e)
         if not self.record.start():
@@ -363,16 +412,17 @@ class Core:
 
     def start_replay_basic(self) -> tuple[bool, str]:
         """Replay buffer with the normal Output settings (the clipper uses its own: see clips.py)."""
-        o = self._out_cfg()
+        o = self._out_cfg("record")
         if self.replay_on:
             return True, "Replay buffer is on."
         try:
-            enc, st = self._encoder_for(REC_BITRATE.get(o.get("rec_quality", "high"), 20000), rc="VBR")
+            enc, st = self._encoder_for(REC_BITRATE.get(o.get("rec_quality", "high"), 20000), "record")
             if self.replay:
                 self.replay.destroy()
             self.replay = OUT.ReplayBuffer(self.engine, self.events, "Elkk replay buffer")
             sec = int(o.get("replay_seconds", 30))
-            self.replay.build(self.rec_dir(), sec + 2, enc, st, tracks=1, ext="mp4", max_mb=2048)
+            self.replay.build(self.rec_dir(), sec + 2, enc, st, tracks=1, ext="mp4", max_mb=2048,
+                              abitrate=int(o["audio_bitrate"]))
         except Exception as e:  # noqa: BLE001
             return False, str(e)
         return (True, "Replay buffer on.") if self.replay.start() else (False, self.replay.last_error or "Replay buffer failed.")

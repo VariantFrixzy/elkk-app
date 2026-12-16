@@ -35,6 +35,7 @@ class Preview(QWidget):
     mode 'program' = shows the main output texture, no editing."""
     selection_changed = Signal()
     item_changed = Signal()
+    edited = Signal()               # a drag or nudge finished
     context_requested = Signal(QPoint)
 
     def __init__(self, engine: Engine, mode: str = "edit", parent=None) -> None:
@@ -174,6 +175,9 @@ class Preview(QWidget):
                 L.obs_source_video_render(self.scene_src)
             else:
                 L.obs_render_main_texture()
+            for inset in (0.5, 1.5):    # the edge of the screen: what is outside it is not recorded
+                i = inset / sc
+                self._lines([(i, i), (cw - i, i), (cw - i, ch - i), (i, ch - i), (i, i)], (0.55, 0.62, 0.6, 1.0))
             if self.show_overlays and self.mode == "edit":
                 self._draw_overlays(sc)
             L.gs_projection_pop()
@@ -342,8 +346,10 @@ class Preview(QWidget):
         self.item_changed.emit()
 
     def mouseReleaseEvent(self, e) -> None:
-        self._drag = None
+        dragged, self._drag = self._drag is not None, None
         self._guides = []
+        if dragged:
+            self.edited.emit()
 
     def _snap_move(self, d, dx, dy):
         E = self.E
@@ -439,5 +445,6 @@ class Preview(QWidget):
                     x = self.E.item_xform(it)
                     self.E.set_item_xform(it, x=x["x"] + d[0], y=x["y"] + d[1])
             self.item_changed.emit()
+            self.edited.emit()
             return
         super().keyPressEvent(e)
