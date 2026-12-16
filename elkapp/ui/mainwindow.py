@@ -35,7 +35,7 @@ from .settingsui import SettingsDialog
 from .theme import ACCENT
 
 log = logging.getLogger("elkk")
-SOURCE_URL = "https://elkktweaks.com/downloads/elkk-app/Elkk-App-1.0.0-source.zip"
+SOURCE_URL = "https://github.com/VariantFrixzy/elkk-app"
 OBS_URL = "https://obsproject.com"
 APP_NAME = "Elkk App"
 
