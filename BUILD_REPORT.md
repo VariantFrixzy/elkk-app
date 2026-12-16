@@ -11,7 +11,7 @@ Built and tested on the development PC (Windows 11, Ryzen 7 5700X3D, RTX 5060 Ti
 | Source zip (GPL source offer) | `C:\Users\USER\Desktop\ElkApp\dist\Elkk-App-1.0.0-source.zip` |
 | Live download | https://elkktweaks.com/download/elkk-app (portable: `/download/elkk-app/portable`, source: `/downloads/elkk-app/Elkk-App-1.0.0-source.zip`) |
 | Website section | https://elkktweaks.com/#elkk-app |
-| Installer SHA-256 | `58bd6bc1f6db7383f6e5384ba6b442bdf415119b06b79efd1b5a8de68970142a` (58,108,169 bytes) |
+| Installer SHA-256 | `a91f360f67bb8a81cae557c6e265b74cb278832af678ab43ca905e6ed7de7ecd` (58,101,585 bytes) |
 
 Run from source: `.venv\Scripts\python -m elkapp.main` in `C:\Users\USER\Desktop\ElkApp`.
 
@@ -60,6 +60,7 @@ Done = built and exercised in the tests above. Built = built and opens without e
 | Audio monitoring, advanced audio, sync offset, balance | Built |
 | Recording MKV/MP4/MOV, NVENC | Done |
 | Replay buffer | Done |
+| TikTok setup: button to LIVE Producer and paste from clipboard. TikTok offers no API to generate keys or auto-connect | Built (paste flow tested) |
 | Streaming (Twitch, YouTube, Kick, TikTok, custom RTMP, SRT) | Partial: the output builds and fails cleanly on a closed port; never connected to a real service (no stream key) |
 | Virtual camera | Built, needs a one-time administrator step (Tools menu); not run |
 | Profiles, simple/advanced settings, hotkeys, encrypted stream key | Done (key encryption tested; hotkeys register; pressing them globally was not tested) |
@@ -73,9 +74,9 @@ Done = built and exercised in the tests above. Built = built and opens without e
 | Microsoft Store (MSIX) | Not done; notes are in the README |
 | Code signing | Not done: Windows SmartScreen will warn on first run |
 
-## Not published / needs you
+## Publishing and notes
 
-- **GitHub repository: not created.** The GitHub CLI (`gh`) is not installed on this PC and nothing is logged in to GitHub. To publish: install `gh`, run `gh auth login`, then in `C:\Users\USER\Desktop\ElkApp` run `gh repo create elkk-app --public --source . --push`, and attach the files in `dist` to a release. The local git history (4 commits, author "Elkk App <elkk-app@users.noreply.github.com>") is ready. Until then the source is offered as a zip on the website, which satisfies the GPL source offer.
+- **GitHub:** https://github.com/VariantFrixzy/elkk-app, release `v1.0.0` carries the installer, portable zip and source zip.
 - The installer is hosted on the ELKK Tweaks Cloudflare site, stored in 20 MiB parts (the Pages limit is 25 MiB per file) and joined by the site's worker on download. The ELKK Tweaks installers and app were not touched. `_worker.js` and `index.html` of the website were changed (new routes `/download/elkk-app` and `/download/elkk-app/portable`, new section on the home page); the existing routes were re-checked after the deploy (`/download` still returns 200).
 - Game Capture: libobs expects its hook DLLs in `%ProgramData%\obs-studio-hook`. Elkk App copies them there if it can. On this PC that folder was created by an administrator (OBS Studio's installer) and is read-only for normal users, so the older hook files already there are used; on a PC without OBS the folder is created normally. Display and window capture use Windows Graphics Capture and do not need the hooks.
 - The helper programs libobs needs (`obs-ffmpeg-mux.exe`, `obs-nvenc-test.exe`, ...) were copied next to `python.exe` for development. They are removed again at the end of this run (`tools/make_runtime.py --undev`). The packaged app has its own copies next to `Elkk.exe`.
