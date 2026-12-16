@@ -84,12 +84,15 @@ class SettingsDialog(QDialog):
         self.g_tray.setChecked(bool(ui.get("tray", True)))
         self.g_start = QCheckBox("Start with Windows (minimized to the tray)")
         self.g_start.setChecked(bool(ui.get("autostart", False)))
-        self.g_replay = QCheckBox("Turn instant replay on when Elkk App starts")
+        self.g_replay = QCheckBox("Turn instant replay on when Elkk Studio starts")
         self.g_replay.setChecked(bool(self.st.clips.get("replay")))
-        for x in (self.g_confirm, self.g_snap, self.g_tray, self.g_start, self.g_replay):
+        self.g_update = QCheckBox("Check for new versions automatically")
+        self.g_update.setChecked(bool(ui.get("check_updates", True)))
+        for x in (self.g_confirm, self.g_snap, self.g_tray, self.g_start, self.g_replay, self.g_update):
             f.addRow(x)
-        lab = QLabel("Elkk App sends no telemetry and makes no network connections except the ones you start "
-                     "(streaming, the services list refresh and the optional export-tools download).")
+        lab = QLabel("Elkk Studio sends no telemetry and makes no network connections except the ones you start "
+                     "(streaming, the services list refresh, the optional export-tools download) and, if the box above is on, "
+                     "a once-a-day check on GitHub for a new version.")
         lab.setWordWrap(True)
         f.addRow(lab)
         return w
@@ -317,7 +320,8 @@ class SettingsDialog(QDialog):
         st, core = self.st, self.core
         ui = st["ui"]
         ui.update(confirm_exit=self.g_confirm.isChecked(), snap=self.g_snap.isChecked(), tray=self.g_tray.isChecked(),
-                  autostart=self.g_start.isChecked(), low_priority=self.x_prio.currentIndex() == 1)
+                  autostart=self.g_start.isChecked(), low_priority=self.x_prio.currentIndex() == 1,
+                  check_updates=self.g_update.isChecked())
         st.clips["replay"] = self.g_replay.isChecked()
         svc = self.s_service.currentText()
         st["stream"].update(service="Custom" if svc.startswith("Custom") or svc == TIKTOK else svc,server=self.s_server.text().strip())

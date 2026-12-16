@@ -7,37 +7,42 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import webbrowser
 from ctypes import wintypes
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
+from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDockWidget, QFileDialog, QFormLayout, QHBoxLayout, QInputDialog,
-                               QLabel, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
-                               QSpinBox, QStatusBar, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
+                               QSpinBox, QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .. import __version__
 from .. import obs as O
-from .. import winutil
+from .. import update, winutil
 from ..clips import Clips, describe
 from ..core import Core
-from . import dialogs
+from . import dialogs, looks, theme
+from .appearance import Customize
 from .clipsui import ClipsPanel
 from .editor import EditorWindow
+from .effects import Background, ClickFx, DialogFx, UserWidgets, apply_cursor, cards_in, page_in
+from .looks import NAV_PAGES, NOT_HIDEABLE, STUDIO_BLOCKS, look
 from .mixer import Mixer
 from .overlays import ClipToast, Hotbar
 from .preview import Preview
 from .props import PropertiesDialog
 from .settingsui import SettingsDialog
-from .theme import ACCENT
+from .sounds import sounds
+from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refresh_icons, restyle, set_icon
 
 log = logging.getLogger("elkk")
 SOURCE_URL = "https://github.com/VariantFrixzy/elkk-app"
 OBS_URL = "https://obsproject.com"
-APP_NAME = "Elkk App"
+APP_NAME = "Elkk Studio"
 
 
 def app_icon() -> QIcon:
@@ -45,16 +50,15 @@ def app_icon() -> QIcon:
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor("#101715"))
-    p.setPen(QColor(ACCENT))
-    p.drawRoundedRect(8, 8, 240, 240, 52, 52)
     p.setPen(Qt.NoPen)
-    p.setBrush(QColor(ACCENT))
-    p.drawEllipse(60, 60, 136, 136)
-    p.setBrush(QColor("#101715"))
-    p.drawEllipse(96, 96, 64, 64)
-    p.setBrush(QColor("#f07a7a"))
-    p.drawEllipse(116, 116, 24, 24)
+    p.setBrush(QColor("#131817"))
+    p.drawRoundedRect(4, 4, 248, 248, 56, 56)
+    mark = logo(64, big="")
+    w, h = mark.width(), mark.height()
+    k = 176 / max(w, h)
+    mark.setDevicePixelRatio(1)
+    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.drawPixmap(int((256 - w * k) / 2), int((256 - h * k) / 2), int(w * k), int(h * k), mark)
     p.end()
     return QIcon(pm)
 
@@ -97,20 +101,59 @@ def rss_mb() -> float:
     return pmc.ws / 1e6
 
 
+class NavButton(QPushButton):
+    """Sidebar entry. Hold and drag it to another entry to move it."""
+
+    def __init__(self, key: str, text: str, win: "MainWindow") -> None:
+        super().__init__(text)
+        self.key, self.win, self._press, self._dragged = key, win, None, False
+        self.setObjectName("nav")
+        self.setCheckable(key != "settings")
+        self.setCursor(Qt.PointingHandCursor)
+        set_icon(self, key)
+
+    def mousePressEvent(self, e) -> None:
+        self._press, self._dragged = e.position().toPoint(), False
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e) -> None:
+        if self._press and (e.position().toPoint() - self._press).manhattanLength() > 12:
+            self._dragged = True
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e) -> None:
+        if self._dragged:
+            self.setDown(False)
+            other = self.parentWidget().childAt(self.mapToParent(e.position().toPoint()))
+            if isinstance(other, NavButton) and other is not self:
+                QTimer.singleShot(0, lambda a=self.key, b=other.key: self.win.drop_nav(a, b))
+            return
+        super().mouseReleaseEvent(e)
+
+
 class MainWindow(QMainWindow):
     hotkey = Signal(str)
+    _checked = Signal(object, bool)     # answer of the update check (from its thread), asked for by the user?
+    _fetched = Signal(object)           # downloaded installer path, or the error
+    _percent = Signal(int)
 
     def __init__(self, core: Core, clips: Clips) -> None:
         super().__init__()
         self.core, self.clips, self.E = core, clips, core.engine
+        if look.path != core.store.root / "appearance.json":
+            theme.apply(QApplication.instance(), core.store.root)
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.setWindowIcon(app_icon())
-        self.resize(1360, 820)
+        self.setMinimumSize(1060, 680)
+        self.resize(1360, 860)
         self.items: dict[int, int] = {}          # item id -> pointer (addref'd)
         self._quitting = False
         self._cpu = CpuMeter()
         self._last_bytes = (0, time.monotonic())
+        self._was_busy = False
         self.kbps = 0.0
+        self.page = "studio"
+        self.nav_buttons: dict[str, NavButton] = {}
         core.notify = self.notify
         clips.notify = self.notify
         clips.on_clip = self._clip_ready
@@ -120,31 +163,40 @@ class MainWindow(QMainWindow):
         self.hk = winutil.Hotkeys(lambda name: self.hotkey.emit(name))
         self.hotkey.connect(self._on_hotkey, Qt.QueuedConnection)
 
-        # ---- central: editing preview (+ program preview in Studio Mode)
-        self.edit_prev = Preview(self.E, "edit")
-        self.prog_prev = Preview(self.E, "program")
-        self.prog_prev.setVisible(False)
-        self.edit_prev.snap = bool(core.store["ui"].get("snap", True))
-        self.edit_prev.selection_changed.connect(self._prev_selected)
-        self.edit_prev.item_changed.connect(lambda: None)
-        self.edit_prev.context_requested.connect(self._item_menu)
-        self.trans_btn = QPushButton("Transition\n▶")
-        self.trans_btn.setFixedWidth(88)
-        self.trans_btn.setObjectName("primary")
-        self.trans_btn.clicked.connect(self.take_preview)
-        self.trans_btn.setVisible(False)
-        cw = QWidget()
-        h = QHBoxLayout(cw)
-        h.setContentsMargins(4, 4, 4, 4)
-        h.addWidget(self.edit_prev, 1)
-        h.addWidget(self.trans_btn)
-        h.addWidget(self.prog_prev, 1)
-        self.setCentralWidget(cw)
+        self.root = Background()
+        self.setCentralWidget(self.root)
+        self.shell = QHBoxLayout(self.root)
+        self.shell.setContentsMargins(0, 0, 0, 0)
+        self.shell.setSpacing(0)
+        self.side = self._sidebar()
+        self.stack = QStackedWidget()
+        self.shell.addWidget(self.side)
+        self.shell.addWidget(self.stack, 1)
 
-        self._docks()
+        self.studio_page = self._studio_page()
+        self.clips_panel = ClipsPanel(self.clips)
+        self.clips_panel.action.connect(self.do_action)
+        self.clips_panel.edit_clip.connect(self.edit_clip)
+        self.customize = Customize(self)
+        self.pages = {"studio": self.studio_page, "clips": self.clips_panel, "clipsetup": self.clips_panel.setup_page,
+                      "customize": self.customize}
+        for w in self.pages.values():
+            self.stack.addWidget(w)
+
+        self._stats_window()
         self._menus()
-        self._status()
         self._tray()
+
+        self.clickfx = ClickFx(self)
+        self.widgets = UserWidgets(self.root, self._widgets_moved)
+        self.dialog_fx = DialogFx(self._style_window)
+        app = QApplication.instance()
+        app.installEventFilter(self)
+        self._look_timer = QTimer(self)
+        self._look_timer.setSingleShot(True)
+        self._look_timer.timeout.connect(self.apply_look)
+        look.changed.connect(self._look_changed)
+        self._skin = look.skin_now()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -152,6 +204,9 @@ class MainWindow(QMainWindow):
         self.slow = QTimer(self)
         self.slow.timeout.connect(self._slow)
         self.slow.start(1000)
+        self.watch = QTimer(self)
+        self.watch.timeout.connect(self._watch_theme)
+        self.watch.start(15000)
         self.apply_hotkeys()
         self.clips_panel.hotkeys_changed.connect(self.apply_hotkeys)
         self.refresh_all()
@@ -160,174 +215,341 @@ class MainWindow(QMainWindow):
         g = core.store["ui"].get("geometry")
         if g:
             self.restoreGeometry(bytes.fromhex(g))
-        lay = core.store["ui"].get("layout")
-        if lay:
-            self.restoreState(bytes.fromhex(lay))
+        self.go("studio", animate=False)
+        self.apply_look()
         self.toast.warm()
 
-    # ================================================================ docks
-    def _dock(self, title: str, widget: QWidget, area=Qt.BottomDockWidgetArea, name: str | None = None) -> QDockWidget:
-        d = QDockWidget(title, self)
-        d.setObjectName(name or title)
-        d.setWidget(widget)
-        d.setFeatures(QDockWidget.DockWidgetMovable | QDockWidget.DockWidgetFloatable | QDockWidget.DockWidgetClosable)
-        self.addDockWidget(area, d)
-        return d
+    # ================================================================ sidebar
+    def _sidebar(self) -> QFrame:
+        side = QFrame()
+        side.setObjectName("side")
+        v = QVBoxLayout(side)
+        v.setContentsMargins(10, 16, 10, 12)
+        v.setSpacing(6)
+        self.brand = QPushButton()
+        self.brand.setObjectName("ghost")
+        self.brand.setCursor(Qt.PointingHandCursor)
+        self.brand.setToolTip("Logo colors")
+        self.brand.clicked.connect(lambda: (self.go("customize"), self.customize.open_tab("themes")))
+        v.addWidget(self.brand, 0, Qt.AlignHCenter)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search  (Ctrl K)")
+        self.search.returnPressed.connect(lambda: self._search_go(self.search.text()))
+        v.addWidget(self.search)
+        self.nav_host = QWidget()
+        self.nav_box = QVBoxLayout(self.nav_host)
+        self.nav_box.setContentsMargins(0, 0, 0, 0)
+        self.nav_box.setSpacing(2)
+        v.addWidget(self.nav_host)
+        v.addStretch()
 
-    def _docks(self) -> None:
+        self.status_card = Card()
+        self.status_card.setCursor(Qt.PointingHandCursor)
+        self.status_card.setToolTip("Performance details")
+        self.status_card.mousePressEvent = lambda _e: self.show_stats()
+        self.lab_live, self.lab_rec, self.lab_cpu, self.lab_fps, self.lab_drop, self.lab_kbps, self.lab_disk = (QLabel() for _ in range(7))
+        for w in (self.lab_live, self.lab_rec):
+            self.status_card.body.addWidget(w)
+        for pair in ((self.lab_cpu, self.lab_fps), (self.lab_drop, self.lab_kbps), (self.lab_disk,)):
+            h = QHBoxLayout()
+            for w in pair:
+                w.setObjectName("dim")
+                h.addWidget(w)
+            h.addStretch()
+            self.status_card.body.addLayout(h)
+        v.addWidget(self.status_card)
+        self._update: dict | None = None
+        self.update_btn = button("Update", "save", "primary", self._offer_update)
+        self.update_btn.hide()
+        v.addWidget(self.update_btn)
+        self._checked.connect(self._update_checked)
+        self.more_btn = button("More", "more", "nav")
+        v.addWidget(self.more_btn)
+        k = QAction(self, shortcut=QKeySequence("Ctrl+K"))
+        k.triggered.connect(self.search.setFocus)
+        self.addAction(k)
+        return side
+
+    def nav_keys(self) -> list[str]:
+        """Sidebar entries in the order they are shown (pinned first)."""
+        known = [k for k, _, _ in NAV_PAGES]
+        order = [k for k in look["nav_order"] if k in known]
+        order += [k for k in known if k not in order]
+        pins = [k for k in order if k in look["nav_pinned"]]
+        sec = {k: s for k, _, s in NAV_PAGES}
+        rest = [k for k in order if k not in pins]
+        return pins + sorted(rest, key=lambda k: (sec[k] != "Main", rest.index(k)))
+
+    def move_nav(self, key: str, d: int) -> None:
+        keys = self.nav_keys()
+        i, j = keys.index(key), keys.index(key) + d
+        if 0 <= j < len(keys):
+            keys[i], keys[j] = keys[j], keys[i]
+            look.set("nav_order", keys)
+
+    def drop_nav(self, key: str, onto: str) -> None:
+        keys = self.nav_keys()
+        j = keys.index(onto)
+        keys.remove(key)
+        keys.insert(j, key)
+        look.set("nav_order", keys)
+
+    def _build_nav(self) -> None:
+        while self.nav_box.count():
+            w = self.nav_box.takeAt(0).widget()
+            if w:
+                w.hide()
+                w.deleteLater()
+        self.nav_buttons = {}
+        names = {k: (n, s) for k, n, s in NAV_PAGES}
+        slim = bool(look["slim_side"])
+        last = None
+        for key in self.nav_keys():
+            if key in look["nav_hidden"] and key not in NOT_HIDEABLE:
+                continue
+            name, sec = names[key]
+            sec = "Pinned" if key in look["nav_pinned"] else sec
+            if sec != last and not slim:
+                self.nav_box.addWidget(label(sec.upper(), "sec"))
+                last = sec
+            b = NavButton(key, "" if slim else "  " + name, self)
+            b.setToolTip(name if slim else "")
+            b.clicked.connect(lambda _=False, k=key: self.open_settings() if k == "settings" else self.go(k))
+            b.setChecked(key == self.page)
+            paint_icon(b)
+            self.nav_box.addWidget(b)
+            self.nav_buttons[key] = b
+
+    def go(self, key: str, animate: bool = True) -> None:
+        self.page = key
+        page = self.pages[key]
+        self.stack.setCurrentWidget(page)
+        for k, b in self.nav_buttons.items():
+            b.setChecked(k == key)
+            paint_icon(b)
+        self._set_preview_on(key == "studio" and self.prev_act.isChecked())
+        self.widgets.set_page(key) if hasattr(self, "widgets") else None
+        if animate and key != "studio":
+            page_in(page)
+            cards_in([c for c in page.findChildren(Card) if c.isVisible()])
+        if animate:
+            sounds.play("nav")
+
+    def _search_go(self, text: str) -> None:
+        q = text.strip().lower()
+        if not q:
+            return
+        for name, fn in self._search_entries():
+            if q in name.lower():
+                self.search.clear()
+                fn()
+                return
+
+    def _search_entries(self) -> list:
+        out = [(n, self.open_settings if k == "settings" else (lambda k=k: self.go(k))) for k, n, _ in NAV_PAGES]
+        for tab, words in (("themes", "Color themes Accent color Dark Light Logo colors Day Night theme"),
+                           ("lookfeel", "Font Corner roundness Card opacity Sidebar width Animation speed App size Compact High contrast Performance mode"),
+                           ("layout_", "Sidebar pages Slim sidebar Pin Studio page order Status card"),
+                           ("background", "Background picture video Blur Darken"),
+                           ("motion", "Animations Cursor Click effect Pop-up windows"),
+                           ("sound", "Sounds Music Shortcut sounds Sound library"),
+                           ("mine", "My widgets Clock Picture Link Text"),
+                           ("share", "Share Export Import friend")):
+            out.append((words, lambda t=tab: (self.go("customize"), self.customize.open_tab(t))))
+        out += [("Record recording", lambda: self.go("studio")), ("Stream live TikTok Twitch YouTube", self.open_settings),
+                ("Replay clip screenshot", lambda: self.go("clips")), ("Hotkeys shortcuts resolution microphone", lambda: self.go("clipsetup")),
+                ("Performance stats CPU FPS", self.show_stats)]
+        return out
+
+    # ================================================================ studio page
+    def _studio_page(self) -> QWidget:
         E = self.E
-        # scenes
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(4, 4, 4, 4)
+        page = QWidget()
+        outer = QVBoxLayout(page)
+        m = look.s(20)
+        outer.setContentsMargins(m, look.s(16), m, look.s(16))
+        outer.setSpacing(look.s(12))
+        head = QHBoxLayout()
+        col = QVBoxLayout()
+        col.setSpacing(0)
+        col.addWidget(label("Studio", "h1"))
+        col.addWidget(label("Set up your scene, then record or go live.", "muted"))
+        head.addLayout(col, 1)
+        self.state_tag = label("READY", "tag")
+        head.addWidget(self.state_tag, 0, Qt.AlignVCenter)
+        outer.addLayout(head)
+        self.blocks = QVBoxLayout()
+        self.blocks.setSpacing(look.s(12))
+        outer.addLayout(self.blocks, 1)
+
+        # ---- preview (+ program preview in studio mode)
+        self.edit_prev = Preview(E, "edit")
+        self.prog_prev = Preview(E, "program")
+        self.prog_prev.setVisible(False)
+        self.edit_prev.snap = bool(self.core.store["ui"].get("snap", True))
+        self.edit_prev.selection_changed.connect(self._prev_selected)
+        self.edit_prev.context_requested.connect(self._item_menu)
+        self.trans_btn = button("Send live", kind="primary", on=self.take_preview)
+        self.trans_btn.setVisible(False)
+        pv = Card()
+        pv.body.setContentsMargins(8, 8, 8, 8)
+        h = QHBoxLayout()
+        h.addWidget(self.edit_prev, 1)
+        h.addWidget(self.trans_btn)
+        h.addWidget(self.prog_prev, 1)
+        pv.body.addLayout(h, 1)
+        pv.setMinimumHeight(200)
+
+        # ---- main buttons
+        acts = QWidget()
+        h = QHBoxLayout(acts)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(look.s(8))
+        self.btn_rec = button("Start recording", "record", "primary", self.toggle_record)
+        self.btn_stream = button("Go live", "stream", on=self.toggle_stream)
+        self.btn_rb = button("Replay buffer", "replay", on=self.toggle_replay_basic)
+        self.btn_rbs = button("Save replay", "save", on=self.save_replay_basic)
+        self.btn_vcam = button("Virtual camera", "vcam", "ghost", self.toggle_vcam)
+        self.btn_studio = button("Side by side", "split", "ghost", tip="Edit one scene while another stays live")
+        self.btn_studio.setCheckable(True)
+        self.btn_studio.toggled.connect(lambda on: self.studio_act.setChecked(on))
+        for b in (self.btn_rec, self.btn_stream, self.btn_rb, self.btn_rbs):
+            h.addWidget(b)
+        h.addStretch()
+        h.addWidget(self.btn_vcam)
+        h.addWidget(self.btn_studio)
+
+        # ---- scenes / sources / audio
+        panels = QWidget()
+        h = QHBoxLayout(panels)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(look.s(12))
+
+        scenes = Card("Scenes")
+        for ico, tip, fn in (("plus", "Add scene", self.add_scene), ("minus", "Remove scene", self.remove_scene),
+                             ("up", "Move up", lambda: self._move_scene(-1)), ("down", "Move down", lambda: self._move_scene(1))):
+            scenes.head.addWidget(self._tool(ico, tip, fn))
         self.scene_list = QListWidget()
         self.scene_list.itemClicked.connect(lambda it: self.set_scene(it.text()))
         self.scene_list.itemDoubleClicked.connect(lambda it: self._rename_scene())
         self.scene_list.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scene_list.customContextMenuRequested.connect(self._scene_menu)
-        v.addWidget(self.scene_list)
-        v.addLayout(self._tool_row([("+", self.add_scene), ("−", self.remove_scene), ("▲", lambda: self._move_scene(-1)),
-                                    ("▼", lambda: self._move_scene(1))]))
-        self.dock_scenes = self._dock("Scenes", w, Qt.BottomDockWidgetArea)
+        scenes.body.addWidget(self.scene_list, 1)
+        tr = QHBoxLayout()
+        self.trans_combo = QComboBox()
+        for tid in E.types("transition"):
+            self.trans_combo.addItem(E.display_name(tid), tid)
+        self.trans_combo.setCurrentIndex(max(0, self.trans_combo.findData(E.transition_id)))
+        self.trans_combo.currentIndexChanged.connect(self._trans_changed)
+        self.trans_combo.setToolTip("Transition between scenes")
+        self.trans_ms = QSpinBox()
+        self.trans_ms.setRange(0, 20000)
+        self.trans_ms.setSuffix(" ms")
+        self.trans_ms.setValue(E.transition_ms)
+        self.trans_ms.valueChanged.connect(lambda v: setattr(E, "transition_ms", v))
+        tr.addWidget(self.trans_combo, 1)
+        tr.addWidget(self.trans_ms)
+        tr.addWidget(self._tool("settings", "Transition settings", self._trans_props))
+        scenes.body.addLayout(tr)
 
-        # sources
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(4, 4, 4, 4)
+        sources = Card("Sources")
+        self.add_btn = self._tool("plus", "Add source", None)
+        sources.head.addWidget(self.add_btn)
+        for ico, tip, fn in (("minus", "Remove", self.remove_items), ("settings", "Properties", self.open_properties),
+                             ("up", "Move up", lambda: self.order(O.ORDER_UP)), ("down", "Move down", lambda: self.order(O.ORDER_DOWN))):
+            sources.head.addWidget(self._tool(ico, tip, fn))
+        self.add_btn.setMenu(self._add_menu())
+        self.add_btn.setPopupMode(QToolButton.InstantPopup)
         self.tree = QTreeWidget()
         self.tree.setHeaderHidden(True)
         self.tree.setColumnCount(3)
+        self.tree.setRootIsDecorated(False)
         self.tree.header().setStretchLastSection(False)
         self.tree.header().setSectionResizeMode(0, self.tree.header().ResizeMode.Stretch)
-        self.tree.setColumnWidth(1, 28)
-        self.tree.setColumnWidth(2, 28)
+        self.tree.setColumnWidth(1, 30)
+        self.tree.setColumnWidth(2, 30)
         self.tree.setSelectionMode(QTreeWidget.ExtendedSelection)
         self.tree.itemSelectionChanged.connect(self._tree_selected)
         self.tree.itemClicked.connect(self._tree_clicked)
         self.tree.itemDoubleClicked.connect(lambda it, c: self.open_properties() if c == 0 else None)
         self.tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tree.customContextMenuRequested.connect(lambda p: self._item_menu(self.tree.viewport().mapToGlobal(p)))
-        v.addWidget(self.tree)
-        row = self._tool_row([("+", None), ("−", self.remove_items), ("⚙", self.open_properties), ("▲", lambda: self.order(O.ORDER_UP)),
-                              ("▼", lambda: self.order(O.ORDER_DOWN))])
-        self.add_btn = row.itemAt(0).widget()
-        self.add_btn.setMenu(self._add_menu())
-        self.add_btn.setPopupMode(QToolButton.InstantPopup)
-        v.addLayout(row)
-        self.dock_sources = self._dock("Sources", w, Qt.BottomDockWidgetArea)
+        sources.body.addWidget(self.tree, 1)
 
-        # mixer
+        audio = Card("Audio")
+        audio.head.addWidget(self._tool("more", "Advanced audio", lambda: dialogs.AdvancedAudioDialog(E, self).exec()))
         self.mixer = Mixer(E)
         self.mixer.filters.connect(self._filters_for_name)
         self.mixer.properties.connect(self._props_for_name)
         self.mixer.advanced.connect(lambda: dialogs.AdvancedAudioDialog(E, self).exec())
-        self.dock_mixer = self._dock("Audio Mixer", self.mixer, Qt.BottomDockWidgetArea)
+        audio.body.addWidget(self.mixer, 1)
+        for c, stretch in ((scenes, 10), (sources, 11), (audio, 12)):
+            h.addWidget(c, stretch)
 
-        # transitions
-        w = QWidget()
-        f = QFormLayout(w)
-        self.trans_combo = QComboBox()
-        for tid in E.types("transition"):
-            self.trans_combo.addItem(E.display_name(tid), tid)
-        self.trans_combo.setCurrentIndex(max(0, self.trans_combo.findData(E.transition_id)))
-        self.trans_combo.currentIndexChanged.connect(self._trans_changed)
-        self.trans_ms = QSpinBox()
-        self.trans_ms.setRange(0, 20000)
-        self.trans_ms.setSuffix(" ms")
-        self.trans_ms.setValue(E.transition_ms)
-        self.trans_ms.valueChanged.connect(lambda v: setattr(E, "transition_ms", v))
-        gear = QPushButton("Properties")
-        gear.clicked.connect(self._trans_props)
-        f.addRow("Transition", self.trans_combo)
-        f.addRow("Duration", self.trans_ms)
-        f.addRow(gear)
-        self.dock_trans = self._dock("Scene Transitions", w, Qt.BottomDockWidgetArea)
+        self.block_widgets = {"preview": pv, "actions": acts, "panels": panels}
+        self._order_blocks()
+        return page
 
-        # controls
-        w = QWidget()
-        v = QVBoxLayout(w)
-        self.btn_stream = QPushButton("Start Streaming")
-        self.btn_stream.clicked.connect(self.toggle_stream)
-        self.btn_rec = QPushButton("Start Recording")
-        self.btn_rec.clicked.connect(self.toggle_record)
-        self.btn_rb = QPushButton("Start Replay Buffer")
-        self.btn_rb.clicked.connect(self.toggle_replay_basic)
-        self.btn_rbs = QPushButton("Save Replay")
-        self.btn_rbs.clicked.connect(self.save_replay_basic)
-        self.btn_vcam = QPushButton("Start Virtual Camera")
-        self.btn_vcam.clicked.connect(self.toggle_vcam)
-        self.btn_studio = QPushButton("Studio Mode")
-        self.btn_studio.setCheckable(True)
-        self.btn_studio.toggled.connect(lambda on: self.studio_act.setChecked(on))
-        self.btn_set = QPushButton("Settings")
-        self.btn_set.clicked.connect(self.open_settings)
-        self.btn_exit = QPushButton("Exit")
-        self.btn_exit.clicked.connect(self.quit)
-        for b in (self.btn_stream, self.btn_rec, self.btn_rb, self.btn_rbs, self.btn_vcam, self.btn_studio, self.btn_set, self.btn_exit):
-            v.addWidget(b)
-        v.addStretch()
-        self.dock_controls = self._dock("Controls", w, Qt.BottomDockWidgetArea)
+    def _order_blocks(self) -> None:
+        known = [k for k, _ in STUDIO_BLOCKS]
+        order = [k for k in look["studio_order"] if k in known] + [k for k in known if k not in look["studio_order"]]
+        for w in self.block_widgets.values():
+            self.blocks.removeWidget(w)
+        for k in order:
+            self.blocks.addWidget(self.block_widgets[k], 1 if k == "preview" else 0)
+        self.block_widgets["panels"].setFixedHeight(look.s(236 if look["compact"] else 260))
 
-        # stats
+    def _tool(self, ico: str, tip: str, fn) -> QToolButton:
+        b = QToolButton()
+        b.setToolTip(tip)
+        b.setCursor(Qt.PointingHandCursor)
+        set_icon(b, ico)
+        if fn:
+            b.clicked.connect(lambda _=False: fn())
+        return b
+
+    # ================================================================ performance window
+    def _stats_window(self) -> None:
+        self.stats = QDialog(self)
+        self.stats.setWindowTitle("Performance")
+        v = QVBoxLayout(self.stats)
+        v.setContentsMargins(18, 18, 18, 18)
         self.stats_lab = QLabel()
         self.stats_lab.setTextFormat(Qt.RichText)
-        self.stats_lab.setContentsMargins(8, 6, 8, 6)
-        self.stats_lab.setAlignment(Qt.AlignTop)
-        self.dock_stats = self._dock("Stats", self.stats_lab, Qt.RightDockWidgetArea)
+        v.addWidget(self.stats_lab)
 
-        # clips
-        self.clips_panel = ClipsPanel(self.clips)
-        self.clips_panel.action.connect(self.do_action)
-        self.clips_panel.edit_clip.connect(self.edit_clip)
-        self.dock_clips = self._dock("Clips", self.clips_panel, Qt.RightDockWidgetArea)
-        self.dock_clips.setMinimumWidth(360)
+    def show_stats(self) -> None:
+        self.stats.show()
+        self.stats.raise_()
+        self._slow()
 
-        self.splitDockWidget(self.dock_scenes, self.dock_sources, Qt.Horizontal)
-        self.splitDockWidget(self.dock_sources, self.dock_mixer, Qt.Horizontal)
-        self.splitDockWidget(self.dock_mixer, self.dock_trans, Qt.Horizontal)
-        self.splitDockWidget(self.dock_trans, self.dock_controls, Qt.Horizontal)
-        self.resizeDocks([self.dock_scenes, self.dock_sources, self.dock_mixer, self.dock_trans, self.dock_controls],
-                         [220, 300, 380, 230, 200], Qt.Horizontal)
-        self.resizeDocks([self.dock_scenes], [230], Qt.Vertical)
-        self.tabifyDockWidget(self.dock_clips, self.dock_stats)
-        self.dock_clips.raise_()
-
-    def _tool_row(self, items) -> QHBoxLayout:
-        row = QHBoxLayout()
-        for text, fn in items:
-            b = QToolButton()
-            b.setText(text)
-            if fn:
-                b.clicked.connect(fn)
-            row.addWidget(b)
-        row.addStretch()
-        return row
-
-    # ================================================================ menus
+    # ================================================================ menu ("More") and shortcuts
     def _menus(self) -> None:
-        mb = self.menuBar()
-        m = mb.addMenu("&File")
-        m.addAction("Show Recordings", lambda: os.startfile(str(self.core.rec_dir())))
-        m.addAction("Show Clips", lambda: os.startfile(str(self.clips.folder())))
-        m.addSeparator()
-        m.addAction("Settings", self.open_settings, QKeySequence("Ctrl+,"))
-        m.addAction("Exit", self.quit, QKeySequence("Ctrl+Q"))
+        menu = QMenu(self)
+        m = menu.addMenu("Files")
+        m.addAction("Show recordings", lambda: os.startfile(str(self.core.rec_dir())))
+        m.addAction("Show clips", lambda: os.startfile(str(self.clips.folder())))
+        m.addAction("Open the data folder", lambda: os.startfile(str(self.core.store.root)))
+        m.addAction("Open the log file", self._open_log)
 
-        m = mb.addMenu("&Edit")
-        m.addAction("Rename source", self.rename_item, QKeySequence("F2"))
+        m = menu.addMenu("Source")
+        rename = m.addAction("Rename source", self.rename_item, QKeySequence("F2"))
         m.addAction("Source properties", self.open_properties)
         m.addAction("Filters", self.open_filters)
-        m.addAction("Remove source", self.remove_items, QKeySequence("Delete"))
+        remove = m.addAction("Remove source", self.remove_items, QKeySequence("Delete"))
         m.addSeparator()
         self.tmenu = m.addMenu("Transform")
         self._transform_menu(self.tmenu)
-        m.addAction("Advanced Audio Properties", lambda: dialogs.AdvancedAudioDialog(self.E, self).exec())
+        m.addAction("Advanced audio", lambda: dialogs.AdvancedAudioDialog(self.E, self).exec())
+        for a in (rename, remove):          # only while the studio page has the keyboard
+            a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+            self.studio_page.addAction(a)
 
-        m = mb.addMenu("&View")
-        self.studio_act = QAction("Studio Mode", self, checkable=True)
+        m = menu.addMenu("View")
+        self.studio_act = QAction("Side by side (studio mode)", self, checkable=True)
         self.studio_act.toggled.connect(self.set_studio)
         m.addAction(self.studio_act)
-        self.safe_act = QAction("Safe Areas", self, checkable=True)
+        self.safe_act = QAction("Safe areas", self, checkable=True)
         self.safe_act.toggled.connect(lambda on: setattr(self.edit_prev, "safe_areas", on))
         m.addAction(self.safe_act)
         self.snap_act = QAction("Snap to edges", self, checkable=True, checked=self.edit_prev.snap)
@@ -336,29 +558,28 @@ class MainWindow(QMainWindow):
         self.prev_act = QAction("Preview enabled", self, checkable=True, checked=True)
         self.prev_act.toggled.connect(self._preview_enabled)
         m.addAction(self.prev_act)
-        m.addSeparator()
-        dm = m.addMenu("Docks")
-        for d in (self.dock_scenes, self.dock_sources, self.dock_mixer, self.dock_trans, self.dock_controls, self.dock_stats, self.dock_clips):
-            dm.addAction(d.toggleViewAction())
+        m.addAction("Performance details", self.show_stats)
         m.addAction("Always on top", self._on_top).setCheckable(True)
 
-        self.menu_profile = mb.addMenu("&Profile")
+        self.menu_profile = menu.addMenu("Profiles")
         self.menu_profile.aboutToShow.connect(self._fill_profiles)
-        self.menu_coll = mb.addMenu("Scene &Collection")
+        self.menu_coll = menu.addMenu("Scene collections")
         self.menu_coll.aboutToShow.connect(self._fill_collections)
 
-        m = mb.addMenu("&Tools")
+        m = menu.addMenu("Tools")
         m.addAction("Install virtual camera (asks for admin once)", lambda: self._vcam_register(True))
         m.addAction("Remove virtual camera", lambda: self._vcam_register(False))
-        m.addAction("Open the data folder", lambda: os.startfile(str(self.core.store.root)))
-        m.addAction("Open the log file", self._open_log)
-        m.addSeparator()
         m.addAction("Install export tools (clip trimming, GIF, thumbnails)", lambda: self.clips.install_tools())
 
-        m = mb.addMenu("&Help")
+        m = menu.addMenu("Help")
         m.addAction("Source code", lambda: webbrowser.open(SOURCE_URL))
         m.addAction("OBS Studio (the engine)", lambda: webbrowser.open(OBS_URL))
+        m.addAction("Check for updates", lambda: self.check_updates(manual=True))
         m.addAction(f"About {APP_NAME}", self.about)
+        menu.addSeparator()
+        for text, fn, key in (("Settings", self.open_settings, "Ctrl+,"), ("Exit", self.quit, "Ctrl+Q")):
+            self.addAction(menu.addAction(text, fn, QKeySequence(key)))
+        self.more_btn.clicked.connect(lambda: menu.exec(self.more_btn.mapToGlobal(self.more_btn.rect().topRight())))
 
     def _transform_menu(self, m: QMenu) -> None:
         for text, fn in (("Reset transform", self.t_reset), ("Edit transform...", self.t_edit), (None, None),
@@ -374,23 +595,16 @@ class MainWindow(QMainWindow):
 
     def _add_menu(self) -> QMenu:
         m = QMenu(self)
-        for tid, label, ok in dialogs.available_source_types(self.E):
+        for tid, text, ok in dialogs.available_source_types(self.E):
             if tid == "browser_source" and not ok:
                 a = m.addAction("Browser (not bundled: needs the 400 MB CEF runtime)")
                 a.setEnabled(False)
                 continue
             if ok:
-                m.addAction(label, lambda tid=tid: self.add_source(tid))
+                m.addAction(text, lambda tid=tid: self.add_source(tid))
         return m
 
-    # ================================================================ status bar / tray
-    def _status(self) -> None:
-        sb = QStatusBar()
-        self.setStatusBar(sb)
-        self.lab_live, self.lab_rec, self.lab_cpu, self.lab_fps, self.lab_drop, self.lab_kbps, self.lab_disk = (QLabel() for _ in range(7))
-        for w in (self.lab_live, self.lab_rec, self.lab_cpu, self.lab_fps, self.lab_drop, self.lab_kbps, self.lab_disk):
-            sb.addPermanentWidget(w)
-
+    # ================================================================ tray
     def _tray(self) -> None:
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip(APP_NAME)
@@ -412,18 +626,195 @@ class MainWindow(QMainWindow):
 
     def show_clips(self) -> None:
         self.show_main()
-        self.dock_clips.show()
-        self.dock_clips.raise_()
+        self.go("clips")
 
     def notify(self, msg: str, kind: str = "ok") -> None:
         """Thread-safe: bounce to the UI thread."""
-        QTimer.singleShot(0, lambda: self._notify(msg, kind))
+        QTimer.singleShot(0, self, lambda: self._notify(msg, kind))
 
     def _notify(self, msg: str, kind: str) -> None:
         log.info("[%s] %s", kind, msg)
-        if not self.toast.show_msg("error" if kind == "error" else "clip", "Elkk App", msg, kind == "error"):
+        if not self.toast.show_msg("error" if kind == "error" else "clip", "Elkk Studio", msg, kind == "error"):
             self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.Warning if kind == "error" else QSystemTrayIcon.Information, 4000)
-        self.statusBar().showMessage(msg, 6000)
+        sounds.play("error" if kind == "error" else "notify")
+
+    # ================================================================ updates
+    def check_updates(self, manual: bool = False) -> None:
+        def work() -> None:
+            try:
+                found = update.check(__version__)
+            except (OSError, ValueError) as e:
+                found = e
+            self._checked.emit(found, manual)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_checked(self, found, manual: bool) -> None:
+        if isinstance(found, Exception):
+            log.info("update check failed: %s", found)
+            if manual:
+                QMessageBox.warning(self, "Updates", "Could not check for updates. Is the internet connected?")
+        elif found:
+            new = not self._update or self._update["version"] != found["version"]
+            self._update = found
+            self._label_update()
+            if manual:
+                self._offer_update()
+            elif new:
+                self.notify(f"{APP_NAME} {found['version']} is ready. Click Update to get it.")
+        elif manual:
+            QMessageBox.information(self, "Updates", f"You have the newest version ({__version__}).")
+
+    def _label_update(self) -> None:
+        if not self._update:
+            return
+        slim = bool(look["slim_side"])
+        self.update_btn.setText("" if slim else f"  Update to {self._update['version']}")
+        self.update_btn.setToolTip(f"Update to {self._update['version']}")
+        self.update_btn.show()
+
+    def _busy_outputs(self) -> bool:
+        return bool(self.core.recording or self.core.streaming or self.core.replay_on)
+
+    def _offer_update(self) -> None:
+        info = self._update
+        if not info:
+            return
+        title = f"Update to {info['version']}"
+        if not update.installed():          # portable zip or source: it cannot replace itself
+            if QMessageBox.question(self, title, "This copy was not installed with the installer. Open the download page?") == QMessageBox.Yes:
+                webbrowser.open(update.PAGE)
+            return
+        if self._busy_outputs():
+            QMessageBox.information(self, title, "Stop streaming, recording and instant replay first, then update.")
+            return
+        if QMessageBox.question(self, title, f"Download and install {APP_NAME} {info['version']} ({info['size'] / 1e6:.0f} MB)? "
+                                "The app closes and opens again.") != QMessageBox.Yes:
+            return
+        cancel = threading.Event()
+        box = QProgressDialog("Downloading the update...", "Cancel", 0, 100, self)
+        box.setWindowTitle(title)
+        box.setWindowModality(Qt.WindowModal)
+        box.setAutoReset(False)
+        box.setAutoClose(False)
+        box.canceled.connect(cancel.set)
+        self._percent.connect(box.setValue)
+
+        def progress(p: int) -> None:
+            if cancel.is_set():
+                raise ValueError("cancelled")
+            self._percent.emit(p)
+
+        def work() -> None:
+            try:
+                got = update.download(info, progress)
+            except (OSError, ValueError) as e:
+                got = e
+            self._fetched.emit(got)
+
+        def finish(got) -> None:
+            self._fetched.disconnect(finish)
+            self._percent.disconnect(box.setValue)
+            stopped = cancel.is_set()       # read first: closing the box also emits `canceled`
+            box.close()
+            box.deleteLater()
+            if stopped:
+                return
+            if isinstance(got, Exception):
+                QMessageBox.warning(self, title, f"The update did not download: {got}")
+            elif self._busy_outputs():
+                QMessageBox.information(self, title, "Stop streaming, recording and instant replay first, then update again.")
+            else:
+                update.run_installer(got)
+                self.quit()
+
+        self._fetched.connect(finish)
+        box.show()
+        threading.Thread(target=work, daemon=True).start()
+
+    # ================================================================ look
+    def _look_changed(self, key: str) -> None:
+        if key.startswith(("fx_", "sound", "hotkey_sounds", "click_fx", "day_", "night_")) and key not in ("day_skin", "night_skin"):
+            return
+        if key in ("music_file", "bg_music", "music_volume"):
+            sounds.music(self.isVisible())
+            return
+        self._look_timer.start(60)      # sliders send many changes: apply once
+
+    def apply_look(self) -> None:
+        app = QApplication.instance()
+        looks.apply(app)
+        self._skin = look.skin_now()
+        c = look.colors()
+        slim = bool(look["slim_side"])
+        self.side.setFixedWidth(look.s(64 if slim else int(look["ui_side"])))
+        self.shell.removeWidget(self.side)
+        self.shell.insertWidget(1 if look["side_right"] else 0, self.side)
+        pm = logo(look.s(30 if slim else 40), big="" if slim else "STUDIO")
+        self.brand.setIcon(QIcon(pm))
+        self.brand.setIconSize(pm.size() / pm.devicePixelRatio())
+        self.search.setVisible(bool(look["show_search"]) and not slim)
+        self.status_card.setVisible(bool(look["show_status"]) and not slim)
+        self.more_btn.setText("" if slim else "  More")
+        self._label_update()
+        self._build_nav()
+        for card in self.findChildren(Card):
+            card.relayout()
+        for page in (self.clips_panel, self.clips_panel.setup_page):
+            page.relayout()
+        self.block_widgets["preview"].body.setContentsMargins(8, 8, 8, 8)
+        self._order_blocks()
+        refresh_icons(self)
+        self.refresh_tree_icons()
+        self.root.load()
+        apply_cursor(self)
+        self.widgets.set_page(self.page)
+        icon = app_icon()
+        self.setWindowIcon(icon)
+        self.tray.setIcon(icon)
+        for w in [self] + [w for w in app.topLevelWidgets() if isinstance(w, QDialog)]:
+            self._style_window(w)
+        bg = QColor(c["panel"])
+        for p in (self.edit_prev, self.prog_prev):
+            p.set_background(bg.red(), bg.green(), bg.blue())
+        sounds.music(self.isVisible())
+
+    def _style_window(self, w) -> None:
+        c = look.colors()
+        winutil.style_titlebar(int(w.winId()), c["base"] == "dark", c["side"] if w is self else c["bg"], c["text"])
+
+    def _watch_theme(self) -> None:
+        if look["game_skin"]:
+            games = {g.lower() for g in self.clips.s.get("auto_games", [])}
+            look.playing = bool(games & {n.lower() for n in winutil.running_exes()})
+        else:
+            look.playing = False
+        if look.skin_now() != self._skin:
+            self.apply_look()
+
+    def set_perf_mode(self, on: bool) -> None:
+        self.clips.update({"perf_mode": on})
+
+    def move_widgets(self) -> None:
+        self.go("studio")
+        self.widgets.set_edit(True)
+
+    def _widgets_moved(self) -> None:
+        self.go("customize")
+
+    def eventFilter(self, obj, e) -> bool:
+        t = e.type()            # sees every event in the app: keep the common path short
+        if t == QEvent.Show:
+            self.dialog_fx.eventFilter(obj, e)
+        elif t == QEvent.MouseButtonPress and isinstance(obj, QWidget) and obj.window() is self:
+            self.clickfx.burst(self.mapFromGlobal(e.globalPosition().toPoint()))
+        elif t == QEvent.MouseButtonRelease and isinstance(obj, QAbstractButton):
+            if isinstance(obj, Switch):
+                sounds.play("off" if obj.isChecked() else "on")     # state flips right after this
+            else:
+                sounds.play("click")
+        elif t == QEvent.Enter and isinstance(obj, QPushButton):
+            sounds.play("hover")
+        return False
 
     # ================================================================ refresh helpers
     def refresh_all(self) -> None:
@@ -478,13 +869,27 @@ class MainWindow(QMainWindow):
             row.setText(0, E.name_of(src) if E.name_of(src) else "?")
             row.setData(0, Qt.UserRole, iid)
             row.setFlags(row.flags() | Qt.ItemIsEditable)
-            row.setText(1, "👁" if L.obs_sceneitem_visible(it) else "·")
-            row.setText(2, "🔒" if L.obs_sceneitem_locked(it) else "")
+            self._row_icons(row, it)
             kind = E.id_of(src)
             row.setToolTip(0, dialogs.type_label(E, kind))
             if L.obs_sceneitem_is_group(it):
-                row.setForeground(0, QColor(ACCENT))
+                row.setForeground(0, QColor(look.colors()["accent"]))
                 self._fill_tree(row, E.group_items(it), False)
+
+    def _row_icons(self, row, item) -> None:
+        L, c = self.E.lib, look.colors()
+        vis, locked = L.obs_sceneitem_visible(item), L.obs_sceneitem_locked(item)
+        row.setIcon(1, icon("eye" if vis else "eyeoff", c["muted"] if vis else c["dim"], 16))
+        row.setIcon(2, icon("lock", c["accent"] if locked else c["line2"], 16))
+
+    def refresh_tree_icons(self) -> None:
+        stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
+        while stack:
+            r = stack.pop()
+            it = self.items.get(r.data(0, Qt.UserRole))
+            if it:
+                self._row_icons(r, it)
+            stack += [r.child(i) for i in range(r.childCount())]
 
     def _refresh_mixer(self) -> None:
         E = self.E
@@ -506,7 +911,6 @@ class MainWindow(QMainWindow):
         self.edit_prev.select(ptrs, emit=False)
         self.tree.blockSignals(True)
         self.tree.clearSelection()
-        it = QTreeWidgetItemIterator = None  # noqa: F841
         stack = [self.tree.topLevelItem(i) for i in range(self.tree.topLevelItemCount())]
         while stack:
             r = stack.pop()
@@ -533,10 +937,10 @@ class MainWindow(QMainWindow):
             return
         if col == 1:
             L.obs_sceneitem_set_visible(it, not L.obs_sceneitem_visible(it))
-            row.setText(1, "👁" if L.obs_sceneitem_visible(it) else "·")
+            self._row_icons(row, it)
         elif col == 2:
             L.obs_sceneitem_set_locked(it, not L.obs_sceneitem_locked(it))
-            row.setText(2, "🔒" if L.obs_sceneitem_locked(it) else "")
+            self._row_icons(row, it)
 
     # ================================================================ scenes
     def set_scene(self, name: str) -> None:
@@ -889,14 +1293,19 @@ class MainWindow(QMainWindow):
 
     def _buttons(self) -> None:
         c = self.core
-        for btn, on, a, b in ((self.btn_stream, c.streaming, "Stop Streaming", "Start Streaming"),
-                              (self.btn_rec, c.recording, "Stop Recording", "Start Recording"),
-                              (self.btn_rb, c.replay_on and not self.clips._wanted, "Stop Replay Buffer", "Start Replay Buffer"),
-                              (self.btn_vcam, c.vcam_on, "Stop Virtual Camera", "Start Virtual Camera")):
-            btn.setText(a if on else b)
-            btn.setObjectName("danger" if on else "")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
+        for btn, on, kind, ico, a, b in (
+                (self.btn_stream, c.streaming, "", "stream", "End stream", "Go live"),
+                (self.btn_rec, c.recording, "primary", "record", "Stop recording", "Start recording"),
+                (self.btn_rb, c.replay_on and not self.clips._wanted, "", "replay", "Stop replay buffer", "Replay buffer"),
+                (self.btn_vcam, c.vcam_on, "ghost", "vcam", "Stop virtual camera", "Virtual camera")):
+            name, text = "danger" if on else kind, a if on else b
+            if btn.objectName() == name and btn.text() == text:
+                continue
+            btn.setText(text)
+            btn.setObjectName(name)
+            btn.setProperty("ico", "stop" if on else ico)
+            restyle(btn)
+            paint_icon(btn)
         self.btn_rbs.setEnabled(c.replay_on)
 
     # ================================================================ clips actions
@@ -943,7 +1352,7 @@ class MainWindow(QMainWindow):
 
     def edit_clip(self, name: str) -> None:
         if not self.clips.s or not __import__("elkapp.clips", fromlist=["ffmpeg_path"]).ffmpeg_path():
-            QMessageBox.information(self, "Editor", "Install the export tools first (Clips > Controls). It's a one-time 58 MB download.")
+            QMessageBox.information(self, "Editor", "Install the export tools first (Clips page). It's a one-time 58 MB download.")
             return
         EditorWindow(self.clips, name, self).exec()
         self.clips_panel.refresh_library()
@@ -960,6 +1369,7 @@ class MainWindow(QMainWindow):
         kind, _, act = name.partition(":")
         if kind == "clip":
             self.do_action(act)
+            sounds.shortcut(act)
             return
         c = self.core
         {"stream": self.toggle_stream, "record": self.toggle_record, "replay_toggle": self.toggle_replay_basic,
@@ -993,10 +1403,14 @@ class MainWindow(QMainWindow):
 
     def _slow(self) -> None:
         c = self.core
-        if self.windowState() & Qt.WindowMinimized or not self.isVisible():
-            self._set_preview_on(False)
-        else:
-            self._set_preview_on(self.prev_act.isChecked())
+        shown = not (self.windowState() & Qt.WindowMinimized) and self.isVisible()
+        self._set_preview_on(shown and self.page == "studio" and self.prev_act.isChecked())
+        self.root.set_active(shown)
+        look.busy = bool(c.recording or c.streaming or c.replay_on)
+        if look.busy and not self._was_busy:
+            sounds.play("apply", force=look["sounds"] and not look["sound_quiet_rec"])
+        self._was_busy = look.busy
+        sounds.music(shown)
         st = c.stats()
         now = time.monotonic()
         total = (st.get("stream") or st.get("record") or {}).get("bytes", 0)
@@ -1004,31 +1418,35 @@ class MainWindow(QMainWindow):
         self._last_bytes = (total, now)
         self.kbps = max(0.0, db * 8 / 1000 / max(dt, 0.001)) if total else 0.0
         cpu = self._cpu.percent()
-        live = f"LIVE {self._hms(now_t=time.time() - c.stream_started)}" if c.streaming else ""
-        rec = f"REC {self._hms(now_t=time.time() - c.rec_started)}" if c.recording else ""
+        col = look.colors()
+        live = f"LIVE  {self._hms(now_t=time.time() - c.stream_started)}" if c.streaming else ""
+        rec = f"REC  {self._hms(now_t=time.time() - c.rec_started)}" if c.recording else ""
+        replay = f"Instant replay  ·  {self.clips.effective()['length']}s" if c.replay_on else ""
         self.lab_live.setText(live)
-        self.lab_live.setStyleSheet("color:#f07a7a;font-weight:700;" if live else "")
-        self.lab_rec.setText(rec or (f"REPLAY {self.clips.effective()['length']}s" if c.replay_on else ""))
-        self.lab_rec.setStyleSheet("color:#f07a7a;font-weight:700;" if rec else f"color:{ACCENT};")
+        self.lab_live.setVisible(bool(live))
+        self.lab_live.setStyleSheet("color:#f07a7a;font-weight:700;")
+        self.lab_rec.setText(rec or replay or ("" if live else "Ready"))
+        self.lab_rec.setVisible(bool(self.lab_rec.text()))
+        self.lab_rec.setStyleSheet(f"font-weight:700;color:{'#f07a7a' if rec else col['accent'] if replay else col['text']};")
+        tag = "LIVE" if live else "RECORDING" if rec else "REPLAY ON" if replay else "READY"
+        if self.state_tag.text() != tag:
+            self.state_tag.setText(tag)
+            self.state_tag.setProperty("on", tag != "READY")
+            restyle(self.state_tag)
         self.lab_cpu.setText(f"CPU {cpu:.1f}%")
-        self.lab_fps.setText(f"{st['fps']:.1f} FPS")
+        self.lab_fps.setText(f"{st['fps']:.0f} FPS")
         drop = (st.get("stream") or {}).get("dropped", 0)
         self.lab_drop.setText(f"Dropped {drop}" if c.streaming else "")
         self.lab_kbps.setText(f"{self.kbps:,.0f} kb/s" if total else "")
-        self.lab_disk.setText(f"Disk {st['free_gb']:.0f} GB free")
-        if self.dock_stats.isVisible():
+        self.lab_disk.setText(f"{st['free_gb']:.0f} GB free")
+        if self.stats.isVisible():
             tl = st.get("stream") or {}
-            self.stats_lab.setText(
-                "<table cellspacing=4>"
-                f"<tr><td>CPU usage</td><td align=right><b>{cpu:.1f}%</b></td></tr>"
-                f"<tr><td>Memory</td><td align=right><b>{rss_mb():.0f} MB</b></td></tr>"
-                f"<tr><td>Disk space</td><td align=right><b>{st['free_gb']:.1f} GB</b></td></tr>"
-                f"<tr><td>FPS</td><td align=right><b>{st['fps']:.2f}</b></td></tr>"
-                f"<tr><td>Avg time to render frame</td><td align=right><b>{st['frame_ms']:.2f} ms</b></td></tr>"
-                f"<tr><td>Missed frames (render lag)</td><td align=right><b>{st['lagged']} / {st['frames']}</b></td></tr>"
-                f"<tr><td>Dropped frames (network)</td><td align=right><b>{tl.get('dropped', 0)} / {tl.get('total', 0)}</b></td></tr>"
-                f"<tr><td>Bitrate</td><td align=right><b>{self.kbps:,.0f} kb/s</b></td></tr>"
-                "</table>")
+            rows = (("CPU usage", f"{cpu:.1f}%"), ("Memory", f"{rss_mb():.0f} MB"), ("Disk space", f"{st['free_gb']:.1f} GB"),
+                    ("FPS", f"{st['fps']:.2f}"), ("Time to render a frame", f"{st['frame_ms']:.2f} ms"),
+                    ("Missed frames (render lag)", f"{st['lagged']} / {st['frames']}"),
+                    ("Dropped frames (network)", f"{tl.get('dropped', 0)} / {tl.get('total', 0)}"), ("Bitrate", f"{self.kbps:,.0f} kb/s"))
+            self.stats_lab.setText("<table cellspacing=7>" + "".join(
+                f"<tr><td>{a}</td><td align=right><b>&nbsp;&nbsp;{b}</b></td></tr>" for a, b in rows) + "</table>")
         self._buttons()
 
     @staticmethod
@@ -1200,14 +1618,15 @@ class MainWindow(QMainWindow):
     def about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}", (
             f"<h3>{APP_NAME} {__version__}</h3>"
-            "<p>OBS-style streaming and recording with a built-in instant-replay clipper.</p>"
+            "<p>Streaming and recording with a built-in instant-replay clipper.</p>"
             "<p>Built on <b>libobs from OBS Studio</b> (GPL-2.0-or-later): "
             f"<a href='{OBS_URL}'>obsproject.com</a>. OBS Studio is a project of the OBS Project contributors; "
-            "Elkk App is an independent front-end and is not affiliated with or endorsed by the OBS Project.</p>"
-            f"<p>Elkk App is free software under the GPL-2.0-or-later. <a href='{SOURCE_URL}'>Source code</a> "
+            "Elkk Studio is an independent front-end and is not affiliated with or endorsed by the OBS Project.</p>"
+            f"<p>Elkk Studio is free software under the GPL-2.0-or-later. <a href='{SOURCE_URL}'>Source code</a> "
             "(the OBS Studio source for the bundled libobs, tag 33.0.3, is at "
             "<a href='https://github.com/obsproject/obs-studio'>github.com/obsproject/obs-studio</a>).</p>"
-            "<p>The UI uses Qt for Python (PySide6, LGPL). The clip export tools optionally download FFmpeg (LGPL build).</p>"
+            "<p>The UI uses Qt for Python (PySide6, LGPL) and the Poppins font (SIL Open Font License). "
+            "The clip export tools optionally download FFmpeg (LGPL build).</p>"
             "<p>No telemetry. No accounts.</p>"))
 
     def quit(self) -> None:
@@ -1229,7 +1648,14 @@ class MainWindow(QMainWindow):
                                       QSystemTrayIcon.Information, 4000)
             return
         ui["geometry"] = bytes(self.saveGeometry()).hex()
-        ui["layout"] = bytes(self.saveState()).hex()
+        app = QApplication.instance()
+        app.removeEventFilter(self)
+        app.removeEventFilter(self.dialog_fx)
+        self.watch.stop()
+        self._look_timer.stop()
+        look.changed.disconnect(self._look_changed)
+        self.stats.close()
+        sounds.music(False)
         log.info("close: self.timer.stop()")
         self.timer.stop()
         self.slow.stop()

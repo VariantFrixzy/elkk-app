@@ -152,6 +152,7 @@ _SIGS = [
     ("obs_data_create", P, []), ("obs_data_release", None, [P]), ("obs_data_addref", None, [P]),
     ("obs_data_create_from_json", P, [c_char_p]), ("obs_data_get_json", c_char_p, [P]),
     ("obs_data_clear", None, [P]),
+    ("obs_display_set_background_color", None, [P, c_uint32]),
     ("obs_set_video_levels", None, [c_float, c_float]), ("obs_get_video_sdr_white_level", c_float, []),
     ("obs_property_int_type", c_int, [P]), ("obs_property_float_type", c_int, [P]), ("obs_property_group_content", P, [P]),
     ("obs_property_int_suffix", c_char_p, [P]), ("obs_property_float_suffix", c_char_p, [P]),

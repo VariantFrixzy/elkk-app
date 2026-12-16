@@ -1,4 +1,4 @@
-"""Elkk App entry point."""
+"""Elkk Studio entry point."""
 from __future__ import annotations
 
 import ctypes as C
@@ -33,6 +33,15 @@ def _single_instance():
     return h
 
 
+def _end_process(rc: int) -> None:
+    """State is saved and all outputs are stopped. ExitProcess would run DLL detach code while libobs capture threads
+    are still alive (rare access violation), so end the process directly."""
+    k = C.windll.kernel32
+    k.GetCurrentProcess.restype = C.c_void_p
+    k.TerminateProcess.argtypes = [C.c_void_p, C.c_uint]
+    k.TerminateProcess(k.GetCurrentProcess(), rc & 0xFFFFFFFF)
+
+
 def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     _log_setup()
@@ -40,13 +49,16 @@ def main(argv: list[str] | None = None) -> int:
     if "--selftest" in argv:
         from . import selftest
         i = argv.index("--selftest")
-        return selftest.run(Path(argv[i + 1] if len(argv) > i + 1 else "selftest-out").resolve())
+        rc = selftest.run(Path(argv[i + 1] if len(argv) > i + 1 else "selftest-out").resolve())
+        logging.shutdown()
+        _end_process(rc)
+        return rc
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv)
-    app.setApplicationName("Elkk App")
+    app.setApplicationName("Elkk Studio")
     app.setOrganizationName("Elkk")
     from .ui import theme
     from .ui.mainwindow import MainWindow, app_icon
@@ -56,7 +68,7 @@ def main(argv: list[str] | None = None) -> int:
 
     mutex = _single_instance()
     if mutex is None:
-        QMessageBox.information(None, "Elkk App", "Elkk App is already running. Look for it in the system tray.")
+        QMessageBox.information(None, "Elkk Studio", "Elkk Studio is already running. Look for it in the system tray.")
         return 0
 
     from .clips import Clips
@@ -67,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         core.start()
     except Exception as e:  # noqa: BLE001
         log.exception("start failed")
-        QMessageBox.critical(None, "Elkk App", f"The video engine failed to start:\n\n{e}")
+        QMessageBox.critical(None, "Elkk Studio", f"The video engine failed to start:\n\n{e}")
         return 1
     core.engine.fast_exit = True
     clips = Clips(core)
@@ -81,17 +93,20 @@ def main(argv: list[str] | None = None) -> int:
     if "--autoquit" in argv:        # test hook: exit cleanly after N seconds
         i = argv.index("--autoquit")
         QTimer.singleShot(int(float(argv[i + 1]) * 1000), win.quit)
+    if getattr(sys, "frozen", False):      # packaged app: look for a new version shortly after start, then daily
+        def look_for_update() -> None:
+            if core.store["ui"].get("check_updates", True):
+                win.check_updates()
+        QTimer.singleShot(8000, win, look_for_update)
+        daily = QTimer(win)
+        daily.timeout.connect(look_for_update)
+        daily.start(24 * 3600 * 1000)
     if clips.s.get("replay"):
         QTimer.singleShot(1500, lambda: win.do_action("replay") if not clips.replay_on else None)
     rc = app.exec()
     log.info("exit %s", rc)
     logging.shutdown()
-    # State is saved and all outputs are stopped. ExitProcess would run DLL detach code while libobs capture threads are
-    # still alive (rare access violation), so end the process directly.
-    k = C.windll.kernel32
-    k.GetCurrentProcess.restype = C.c_void_p
-    k.TerminateProcess.argtypes = [C.c_void_p, C.c_uint]
-    k.TerminateProcess(k.GetCurrentProcess(), rc & 0xFFFFFFFF)
+    _end_process(rc)
     return rc
 
 

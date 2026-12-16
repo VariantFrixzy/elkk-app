@@ -1,6 +1,6 @@
-# Builds dist\Elkk (PyInstaller onedir + libobs runtime), the portable zip and Elkk-App-Setup.exe.
+# Builds dist\Elkk (PyInstaller onedir + libobs runtime), the portable zip and Elkk-Studio-Setup.exe.
 # Needs: .venv with PySide6 + pyinstaller (see README), runtime\ (python tools\make_runtime.py), Inno Setup 6.
-param([string]$Version = "1.0.0")
+param([string]$Version = "1.1.0")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 Set-Location $root
@@ -24,8 +24,9 @@ foreach ($h in "obs-ffmpeg-mux.exe", "obs-nvenc-test.exe", "obs-amf-test.exe", "
 }
 Copy-Item LICENSE, README.md, THIRD_PARTY.md $app
 Copy-Item assets\elkk.ico $app
+Copy-Item assets\fonts (Join-Path $app "fonts") -Recurse      # the interface font and its licence
 
-$zip = Join-Path $root "dist\Elkk-App-$Version-portable.zip"
+$zip = Join-Path $root "dist\Elkk-Studio-$Version-portable.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $app -DestinationPath $zip -CompressionLevel Optimal
 

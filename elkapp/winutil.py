@@ -62,6 +62,20 @@ def hdr_sdr_white() -> float | None:
     return None
 
 
+def style_titlebar(hwnd: int, dark: bool, caption: str, text: str) -> None:
+    """Paint the native title bar in the app's colours (Windows 11; older versions just get the dark/light bar)."""
+    dwm = C.windll.dwmapi
+    def put(attr: int, value: int) -> None:
+        v = C.c_int(value)
+        dwm.DwmSetWindowAttribute(C.c_void_p(hwnd), attr, C.byref(v), 4)
+    def bgr(h: str) -> int:
+        return int(h[5:7] + h[3:5] + h[1:3], 16)
+    put(20, int(dark))          # DWMWA_USE_IMMERSIVE_DARK_MODE
+    put(35, bgr(caption))       # DWMWA_CAPTION_COLOR
+    put(34, bgr(caption))       # DWMWA_BORDER_COLOR
+    put(36, bgr(text))          # DWMWA_TEXT_COLOR
+
+
 def foreground_exe() -> str:
     """Lowercase exe name of the focused window's program ('' if unknown)."""
     try:

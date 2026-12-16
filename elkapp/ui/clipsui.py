@@ -1,4 +1,4 @@
-"""Clips dock: instant replay controls, settings, hotkeys, library with export + trim editor."""
+"""Clips pages: instant replay / record / screenshot cards and the library; the second page holds the clip settings."""
 from __future__ import annotations
 
 import os
@@ -7,12 +7,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QIcon, QPixmap
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox,
-                               QProgressBar, QPushButton, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFileDialog, QHBoxLayout, QInputDialog, QLineEdit,
+                               QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import winutil
 from ..clips import CODECS, CONTAINERS, POPUP_POS, QUALITY, RESOLUTIONS, Clips, ffmpeg_path
+from .looks import CLIPS_BLOCKS, look
+from .widgets import Card, Page, Switch, button, label, paint_icon, pixmap, restyle, row, slider
 
 LENGTHS = [15, 30, 60, 120, 180, 300]
 VKNAME = {v: k for k, v in winutil.VK.items()}
@@ -56,71 +57,84 @@ class HotkeyEdit(QLineEdit):
         self.changed.emit(self.value)
 
 
-class ClipsPanel(QWidget):
+class ClipsPanel(Page):
     action = Signal(str)            # save / record / screenshot / replay / mic_mute / hotbar
     edit_clip = Signal(str)         # opens the trim editor
     hotkeys_changed = Signal()
 
     def __init__(self, clips: Clips) -> None:
-        super().__init__()
+        super().__init__("Clips", "Instant replay, recording and screenshots. Uses your graphics card, so games stay smooth.")
         self.c = clips
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(4, 4, 4, 4)
-        tabs = QTabWidget()
-        lay.addWidget(tabs)
-        tabs.addTab(self._controls(), "Controls")
-        tabs.addTab(self._library(), "Library")
-        tabs.addTab(self._settings(), "Settings")
         self._loading = False
+        self.head.addWidget(button("Open hotbar", "panel", on=lambda: self.action.emit("hotbar")), 0, Qt.AlignVCenter)
+        self.err = label("", "error", wrap=True)
+        self.body.addWidget(self.err)
+        self.blocks = QVBoxLayout()
+        self.body.addLayout(self.blocks, 1)
+        self.block_widgets = {"cards": self._cards(), "library": self._library()}
+        self._block_order: list[str] = []
+        self.setup_page = self._settings()
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh_status)
         self.timer.start(500)
+        self.relayout()
         self.refresh_status()
 
-    # ------------------------------------------------------------------ controls tab
-    def _controls(self) -> QWidget:
+    def relayout(self) -> None:
+        super().relayout()
+        if not hasattr(self, "block_widgets"):
+            return
+        known = [k for k, _ in CLIPS_BLOCKS]
+        order = [k for k in look["clips_order"] if k in known] + [k for k in known if k not in look["clips_order"]]
+        self.blocks.setSpacing(look.s(13))
+        if order != self._block_order:
+            self._block_order = order
+            for w in self.block_widgets.values():
+                self.blocks.removeWidget(w)
+            for k in order:
+                self.blocks.addWidget(self.block_widgets[k], 1 if k == "library" else 0)
+
+    # ------------------------------------------------------------------ the three cards
+    def _cards(self) -> QWidget:
         w = QWidget()
-        v = QVBoxLayout(w)
-        self.state = QLabel()
-        self.state.setWordWrap(True)
-        self.state.setStyleSheet("font-size:11pt;font-weight:600;")
-        v.addWidget(self.state)
-        self.err = QLabel()
-        self.err.setWordWrap(True)
-        self.err.setStyleSheet("color:#f07a7a;")
-        v.addWidget(self.err)
-        hk = self.c.s["hotkeys"]
-        self.btn_replay = QPushButton()
-        self.btn_replay.setObjectName("primary")
-        self.btn_replay.clicked.connect(lambda: self.action.emit("replay"))
-        self.btn_save = QPushButton()
-        self.btn_save.clicked.connect(lambda: self.action.emit("save"))
-        self.btn_rec = QPushButton()
-        self.btn_rec.clicked.connect(lambda: self.action.emit("record"))
-        self.btn_shot = QPushButton()
-        self.btn_shot.clicked.connect(lambda: self.action.emit("screenshot"))
-        self.btn_mic = QPushButton()
-        self.btn_mic.clicked.connect(lambda: self.action.emit("mic_mute"))
-        for b in (self.btn_replay, self.btn_save, self.btn_rec, self.btn_shot, self.btn_mic):
-            b.setMinimumHeight(32)
-            v.addWidget(b)
-        row = QHBoxLayout()
-        row.addWidget(QLabel("Replay length"))
+        h = QHBoxLayout(w)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(look.s(13))
+
+        self.replay_card = Card("Instant replay")
+        self.state = label("OFF", "tag")
+        self.replay_sw = Switch(False, lambda _on: self.action.emit("replay"))
+        self.replay_card.head.addWidget(self.state)
+        self.replay_card.head.addWidget(self.replay_sw)
+        self.replay_text = label("", "muted", wrap=True)
+        self.replay_card.body.addWidget(self.replay_text, 1)
         self.length = QComboBox()
         for n in LENGTHS:
             self.length.addItem(f"{n} s" if n < 60 else f"{n // 60} min", n)
         self.length.currentIndexChanged.connect(lambda i: self._set(length=self.length.itemData(i)))
-        row.addWidget(self.length, 1)
-        v.addLayout(row)
-        v.addWidget(QPushButton("Open clips folder", clicked=lambda: os.startfile(str(self.c.folder()))))
-        v.addWidget(QPushButton("Open the hotbar", clicked=lambda: self.action.emit("hotbar")))
-        self.tools = QPushButton("Install export tools (trim, GIF, TikTok, thumbnails)")
-        self.tools.clicked.connect(self._install_tools)
-        self.dlbar = QProgressBar()
-        self.dlbar.setVisible(False)
-        v.addWidget(self.tools)
-        v.addWidget(self.dlbar)
-        v.addStretch()
+        self.btn_save = button("Save clip", "save", "primary", lambda: self.action.emit("save"))
+        line = QHBoxLayout()
+        line.addWidget(self.btn_save, 1)
+        line.addWidget(self.length)
+        self.replay_card.body.addLayout(line)
+
+        rec = Card("Record")
+        self.rec_text = label("", "muted", wrap=True)
+        rec.body.addWidget(self.rec_text, 1)
+        self.btn_rec = button("Start recording", "record", on=lambda: self.action.emit("record"))
+        self.btn_mic = button("", "mic", "ghost", lambda: self.action.emit("mic_mute"), "Mute or unmute the microphone")
+        line = QHBoxLayout()
+        line.addWidget(self.btn_rec, 1)
+        line.addWidget(self.btn_mic)
+        rec.body.addLayout(line)
+
+        shot = Card("Screenshot")
+        self.shot_text = label("", "muted", wrap=True)
+        shot.body.addWidget(self.shot_text, 1)
+        self.btn_shot = button("Take screenshot", "camera", on=lambda: self.action.emit("screenshot"))
+        shot.body.addWidget(self.btn_shot)
+        for c in (self.replay_card, rec, shot):
+            h.addWidget(c, 1)
         return w
 
     def refresh_status(self) -> None:
@@ -131,18 +145,34 @@ class ClipsPanel(QWidget):
         st = self.c.status()
         hk = self.c.s["hotkeys"]
         on = st["replay"]
-        eff = self.c.effective()
-        self.state.setText(("● Instant replay is ON" if on and not st["restarting"] else "◌ Instant replay is restarting"
-                            if st["restarting"] else "○ Instant replay is off")
-                           + (f"  ·  ● REC {st['rec_seconds'] // 60}:{st['rec_seconds'] % 60:02d}" if st["recording"] else ""))
-        self.state.setStyleSheet(f"font-size:11pt;font-weight:600;color:{'#9fd18b' if on else '#8a9690'};")
+        n = self.c.effective()["length"]
+        tag = "RESTARTING" if st["restarting"] else "RUNNING" if on else "OFF"
+        if self.state.text() != tag:
+            self.state.setText(tag)
+            self.state.setProperty("on", on)
+            restyle(self.state)
+            self.replay_card.setProperty("on", on)
+            restyle(self.replay_card)
+        self.replay_sw.setCheckedQuiet(on)
+        key = lambda k: winutil.pretty(hk.get(k, "")) or "no shortcut"
+        self.replay_text.setText(f"Always keeps the last {n} seconds. Press {key('save')} to save them, "
+                                 f"{key('replay')} to turn it on or off.")
+        rec = st["recording"]
+        secs = st["rec_seconds"]
+        self.rec_text.setText(f"Recording  {secs // 60}:{secs % 60:02d}" if rec
+                              else f"A full recording, start to stop. Shortcut: {key('record')}")
+        self.shot_text.setText(f"Saves a PNG of your screen. Shortcut: {key('screenshot')}")
         self.err.setText(st["replay_error"])
-        self.btn_replay.setText(("Turn instant replay off" if on else "Turn instant replay on") + f"   [{winutil.pretty(hk['replay'])}]")
-        self.btn_save.setText(f"Save last {eff['length']} seconds   [{winutil.pretty(hk['save'])}]")
-        self.btn_rec.setText(("Stop recording" if st["recording"] else "Start recording") + f"   [{winutil.pretty(hk['record'])}]")
-        self.btn_shot.setText(f"Screenshot   [{winutil.pretty(hk['screenshot'])}]")
-        self.btn_mic.setText(("Unmute microphone" if self.c.s.get("mic_muted") else "Mute microphone")
-                             + (f"   [{winutil.pretty(hk['mic_mute'])}]" if hk.get("mic_mute") else ""))
+        self.err.setVisible(bool(st["replay_error"]))
+        name, text = ("danger", "Stop recording") if rec else ("", "Start recording")
+        if self.btn_rec.text() != text:
+            self.btn_rec.setText(text)
+            self.btn_rec.setObjectName(name)
+            self.btn_rec.setProperty("ico", "stop" if rec else "record")
+            restyle(self.btn_rec)
+            paint_icon(self.btn_rec)
+        self.btn_mic.setText("Unmute" if self.c.s.get("mic_muted") else "Mute mic")
+        self.btn_save.setText(f"Save last {n}s")
         self.btn_save.setEnabled(on)
         dl = st["download"]
         self.tools.setVisible(not st["installed"] and dl.get("phase") != "downloading")
@@ -155,33 +185,43 @@ class ClipsPanel(QWidget):
             self.length.blockSignals(False)
 
     def _install_tools(self) -> None:
-        self.c.install_tools(lambda ok, msg: QTimer.singleShot(0, self.refresh_library))
+        self.c.install_tools(lambda ok, msg: QTimer.singleShot(0, self, self.refresh_library))
 
-    # ------------------------------------------------------------------ library tab
+    # ------------------------------------------------------------------ library
     def _library(self) -> QWidget:
-        w = QWidget()
-        v = QVBoxLayout(w)
-        top = QHBoxLayout()
+        card = Card("Your clips")
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search clips")
+        self.search.setMaximumWidth(look.s(220))
         self.search.textChanged.connect(lambda _: self.refresh_library())
-        top.addWidget(self.search, 1)
-        top.addWidget(QPushButton("Refresh", clicked=self.refresh_library))
-        v.addLayout(top)
+        card.head.addWidget(self.search)
+        card.head.addWidget(button("Refresh", kind="ghost", on=self.refresh_library))
+        card.head.addWidget(button("Open folder", "folder", on=lambda: os.startfile(str(self.c.folder()))))
         self.lib = QListWidget()
         self.lib.setViewMode(QListWidget.IconMode)
         self.lib.setIconSize(QSize(180, 101))
         self.lib.setResizeMode(QListWidget.Adjust)
         self.lib.setMovement(QListWidget.Static)
         self.lib.setWordWrap(True)
-        self.lib.setGridSize(QSize(196, 150))
+        self.lib.setGridSize(QSize(198, 154))
+        self.lib.setMinimumHeight(look.s(320))
         self.lib.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.lib.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
         self.lib.setContextMenuPolicy(Qt.CustomContextMenu)
         self.lib.customContextMenuRequested.connect(self._lib_menu)
         self.lib.itemDoubleClicked.connect(lambda it: os.startfile(it.data(Qt.UserRole)))
-        v.addWidget(self.lib, 1)
+        card.body.addWidget(self.lib, 1)
+        self.empty = label("No clips yet. Turn on instant replay and press your clip shortcut, or start a recording.", "muted", wrap=True)
+        self.empty.setAlignment(Qt.AlignCenter)
+        self.empty.setMinimumHeight(look.s(320))
+        card.body.addWidget(self.empty, 1)
+        self.tools = button("Install export tools (trim, GIF, TikTok, thumbnails)", "plus", on=self._install_tools)
+        self.dlbar = QProgressBar()
+        self.dlbar.setVisible(False)
+        card.body.addWidget(self.tools)
+        card.body.addWidget(self.dlbar)
         self.refresh_library()
-        return w
+        return card
 
     def refresh_library(self) -> None:
         self.lib.clear()
@@ -190,12 +230,14 @@ class ClipsPanel(QWidget):
             if it["thumb"]:
                 li.setIcon(QIcon(QPixmap(it["thumb"])))
             else:
-                li.setIcon(self.style().standardIcon(self.style().StandardPixmap.SP_MediaPlay))
+                li.setIcon(QIcon(pixmap("clips", look.colors()["muted"], 64)))
             li.setData(Qt.UserRole, it["path"])
             li.setData(Qt.UserRole + 1, it["name"])
             li.setData(Qt.UserRole + 2, it["kind"])
             li.setToolTip(f"{it['name']}\n{it['size'] / 1e6:.1f} MB")
             self.lib.addItem(li)
+        self.lib.setVisible(self.lib.count() > 0)
+        self.empty.setVisible(self.lib.count() == 0)
 
     def _lib_menu(self, pos) -> None:
         it = self.lib.itemAt(pos)
@@ -233,7 +275,7 @@ class ClipsPanel(QWidget):
 
     def _export(self, name: str, fmt: str) -> None:
         if not ffmpeg_path():
-            QMessageBox.information(self, "Export tools", "Install the export tools first (Controls tab). It's a one-time 58 MB download.")
+            QMessageBox.information(self, "Export tools", "Install the export tools first (button under Your clips). It's a one-time 58 MB download.")
             return
         import threading
         self.c.notify(f"Exporting {fmt.upper()}...", "ok")
@@ -241,145 +283,142 @@ class ClipsPanel(QWidget):
         def go():
             ok, msg = self.c.export(name, fmt)
             self.c.notify(msg, "ok" if ok else "error")
-            QTimer.singleShot(0, self.refresh_library)
+            QTimer.singleShot(0, self, self.refresh_library)
         threading.Thread(target=go, daemon=True).start()
 
-    # ------------------------------------------------------------------ settings tab
-    def _settings(self) -> QWidget:
-        host = QWidget()
-        v = QVBoxLayout(host)
+    # ------------------------------------------------------------------ settings page
+    def _settings(self) -> Page:
+        page = Page("Clip setup", "How clips and recordings from the Clips page are made.")
+        columns = QHBoxLayout()
+        columns.setSpacing(look.s(13))
+        left, right = QVBoxLayout(), QVBoxLayout()
+        for c in (left, right):
+            c.setSpacing(look.s(13))
+            columns.addLayout(c, 1)
+        page.body.addLayout(columns)
+        page.body.addStretch()
         s = self.c.s
 
         def combo(items, key, conv=lambda x: x):
             c = QComboBox()
-            for label, val in items:
-                c.addItem(label, val)
+            for text, val in items:
+                c.addItem(text, val)
             c.setCurrentIndex(max(0, c.findData(s[key])))
+            c.setFixedWidth(look.s(250))
             c.currentIndexChanged.connect(lambda i, c=c, key=key: self._set(**{key: conv(c.itemData(i))}))
             return c
 
-        def check(text, key):
-            c = QCheckBox(text)
-            c.setChecked(bool(s[key]))
-            c.toggled.connect(lambda on, key=key: self._set(**{key: on}))
-            return c
+        def check(card, text, key, sub=""):
+            card.body.addWidget(row(text, sub, Switch(bool(s[key]), lambda on, key=key: self._set(**{key: on}))))
 
-        def slider(key, lo, hi, scale=100):
-            sl = QSlider(Qt.Horizontal)
-            sl.setRange(int(lo * scale), int(hi * scale))
-            sl.setValue(int(s[key] * scale))
-            sl.valueChanged.connect(lambda x, key=key: self._set(**{key: x / scale}))
-            return sl
+        def volume(key):
+            return slider(s[key], 0, 2, .05, lambda x, key=key: self._set(**{key: x}), lambda x: f"{round(x * 100)}%", 150)[0]
 
-        g = QGroupBox("Video")
-        f = QFormLayout(g)
-        f.addRow("Resolution", combo([("720p", "720"), ("1080p", "1080"), ("1440p", "1440"), ("Source", "source")], "res"))
-        f.addRow("Frame rate", combo([("30", 30), ("60", 60), ("120", 120)], "fps", int))
-        f.addRow("Quality", combo([("Low", "low"), ("Medium", "medium"), ("High (constant bitrate)", "high")], "quality"))
-        f.addRow("Codec", combo([(CODECS[k], k) for k in CODECS], "codec"))
-        f.addRow("File type", combo([(CONTAINERS[k], k) for k in CONTAINERS], "container"))
-        f.addRow("Encoder", combo([("Automatic (graphics card first)", "auto"), ("Processor (CPU)", "cpu")], "encoder"))
+        v = Card("Video")
+        for text, items, key, conv in (
+                ("Resolution", [("720p", "720"), ("1080p", "1080"), ("1440p", "1440"), ("Source", "source")], "res", None),
+                ("Frame rate", [("30", 30), ("60", 60), ("120", 120)], "fps", int),
+                ("Quality", [("Low", "low"), ("Medium", "medium"), ("High (constant bitrate)", "high")], "quality", None),
+                ("Codec", [(CODECS[k], k) for k in CODECS], "codec", None),
+                ("File type", [(CONTAINERS[k], k) for k in CONTAINERS], "container", None),
+                ("Encoder", [("Automatic (graphics card first)", "auto"), ("Processor (CPU)", "cpu")], "encoder", None)):
+            v.body.addWidget(row(text, "", combo(items, key, conv or (lambda x: x))))
         br = QSpinBox()
         br.setRange(0, 150)
         br.setSpecialValueText("Automatic")
         br.setSuffix(" Mbit/s")
         br.setValue(int(s["bitrate"]))
+        br.setFixedWidth(look.s(250))
         br.valueChanged.connect(lambda x: self._set(bitrate=x))
-        f.addRow("Bitrate", br)
+        v.body.addWidget(row("Bitrate", "", br))
         screens = QComboBox()
         for sc in self.c.screens():
             screens.addItem(sc["name"], sc["id"])
         screens.setCurrentIndex(max(0, screens.findData(self.c.current_monitor())))
+        screens.setFixedWidth(look.s(250))
         screens.currentIndexChanged.connect(lambda i: self._set(monitor=screens.itemData(i)))
         self.screens = screens
-        f.addRow("Screen", screens)
-        f.addRow("Capture method", combo([("Automatic", "auto"), ("Windows Graphics Capture", "wgc"), ("Desktop Duplication (DXGI)", "dda")], "capture"))
-        f.addRow(check("Show the mouse cursor", "cursor"))
-        f.addRow(check("Choose quality automatically for this PC", "auto_quality"))
-        f.addRow(check("Game-first mode (lightest encoder settings, lower priority)", "perf_mode"))
-        v.addWidget(g)
+        v.body.addWidget(row("Screen", "Which monitor gets captured.", screens))
+        v.body.addWidget(row("Capture method", "", combo([("Automatic", "auto"), ("Windows Graphics Capture", "wgc"),
+                                                          ("Desktop Duplication (DXGI)", "dda")], "capture")))
+        check(v, "Show the mouse cursor", "cursor")
+        check(v, "Choose quality automatically", "auto_quality", "Picks what suits this PC.")
+        check(v, "Game-first mode", "perf_mode", "Lightest encoder settings, lower priority.")
+        left.addWidget(v)
 
-        g = QGroupBox("Sound")
-        f = QFormLayout(g)
-        f.addRow(check("Record game / PC sound", "game_audio"))
-        f.addRow("Game volume", slider("game_volume", 0, 2))
+        a = Card("Sound")
+        check(a, "Record game / PC sound", "game_audio")
+        a.body.addWidget(row("Game volume", "", volume("game_volume")))
         mic = QComboBox()
         mic.addItem("No microphone", "")
         for n in self.c.mics():
             mic.addItem(n, n)
         mic.setCurrentIndex(max(0, mic.findData(s.get("mic", ""))))
+        mic.setFixedWidth(look.s(250))
         mic.currentIndexChanged.connect(lambda i: self._set(mic=mic.itemData(i)))
-        f.addRow("Microphone", mic)
-        f.addRow("Mic volume", slider("mic_volume", 0, 2))
-        f.addRow(check("Noise gate (cut quiet noise)", "mic_gate"))
+        a.body.addWidget(row("Microphone", "", mic))
+        a.body.addWidget(row("Mic volume", "", volume("mic_volume")))
+        check(a, "Noise gate", "mic_gate", "Cuts quiet noise.")
         gate = QDoubleSpinBox()
         gate.setRange(-70, -10)
         gate.setSuffix(" dB")
         gate.setValue(float(s["mic_gate_db"]))
         gate.valueChanged.connect(lambda x: self._set(mic_gate_db=x))
-        f.addRow("Gate threshold", gate)
-        f.addRow(check("Reduce mic background noise (RNNoise)", "mic_denoise"))
-        f.addRow(check("Save game and mic on separate tracks too", "tracks"))
+        a.body.addWidget(row("Gate threshold", "", gate))
+        check(a, "Reduce mic background noise", "mic_denoise", "RNNoise")
+        check(a, "Separate tracks", "tracks", "Save game and mic on their own tracks too.")
         sync = QSpinBox()
         sync.setRange(-1000, 1000)
         sync.setSingleStep(10)
         sync.setSuffix(" ms")
         sync.setValue(int(s["sync_ms"]))
         sync.valueChanged.connect(lambda x: self._set(sync_ms=x))
-        f.addRow("Sound delay (sync)", sync)
-        note = QLabel("Excluding single apps from game sound isn't possible with libobs. Use an Application Audio Capture source instead.")
-        note.setWordWrap(True)
-        note.setStyleSheet("color:#8a9690;")
-        f.addRow(note)
-        v.addWidget(g)
+        a.body.addWidget(row("Sound delay (sync)", "", sync))
+        a.body.addWidget(label("To leave one app out of the sound, add an Application Audio Capture source instead.", "dim", wrap=True))
+        right.addWidget(a)
 
-        g = QGroupBox("Pop-up and folder")
-        f = QFormLayout(g)
-        f.addRow(check("Show a pop-up when a clip is saved", "popup"))
-        f.addRow("Pop-up position", combo([(p.replace("-", " ").title(), p) for p in POPUP_POS], "popup_pos"))
+        f = Card("Pop-up and folder")
+        check(f, "Show a pop-up when a clip is saved", "popup")
+        f.body.addWidget(row("Pop-up position", "", combo([(p.replace("-", " ").title(), p) for p in POPUP_POS], "popup_pos")))
         fr = QHBoxLayout()
-        self.folder = QLineEdit(str(self.c.folder()))
-        self.folder.setReadOnly(True)
-        fr.addWidget(self.folder, 1)
-        fr.addWidget(QPushButton("Change", clicked=self._pick_folder))
-        f.addRow("Clips folder", fr)
-        v.addWidget(g)
+        self.folder_edit = QLineEdit(str(self.c.folder()))
+        self.folder_edit.setReadOnly(True)
+        fr.addWidget(self.folder_edit, 1)
+        fr.addWidget(button("Change", "folder", on=self._pick_folder))
+        f.body.addWidget(label("Clips folder"))
+        f.body.addLayout(fr)
+        left.addWidget(f)
 
-        g = QGroupBox("Shortcuts (work in games)")
-        f = QFormLayout(g)
+        k = Card("Shortcuts", "Click a box, then press the keys. They work in games.")
         self.hk_edits: dict[str, HotkeyEdit] = {}
-        for k, label in ACTION_LABELS.items():
-            e = HotkeyEdit(s["hotkeys"].get(k, ""))
-            e.changed.connect(lambda val, k=k: self._set_hk(k, val))
-            self.hk_edits[k] = e
-            f.addRow(label, e)
-        v.addWidget(g)
+        for key, text in ACTION_LABELS.items():
+            e = HotkeyEdit(s["hotkeys"].get(key, ""))
+            e.changed.connect(lambda val, key=key: self._set_hk(key, val))
+            e.setFixedWidth(look.s(250))
+            self.hk_edits[key] = e
+            k.body.addWidget(row(text, "", e))
+        right.addWidget(k)
 
-        g = QGroupBox("Automatic replay for games")
-        f = QFormLayout(g)
-        f.addRow(check("Turn instant replay on while a listed game is open", "auto_replay"))
+        g = Card("Automatic replay for games")
+        check(g, "Instant replay while a listed game is open", "auto_replay")
         self.games = QListWidget()
-        self.games.setMaximumHeight(90)
+        self.games.setMaximumHeight(look.s(100))
         for e in s["auto_games"]:
             self.games.addItem(e)
-        row = QHBoxLayout()
+        line = QHBoxLayout()
         self.game_in = QComboBox()
         self.game_in.setEditable(True)
         self.game_in.lineEdit().setPlaceholderText("game.exe")
-        row.addWidget(self.game_in, 1)
-        row.addWidget(QPushButton("Add", clicked=self._add_game))
-        row.addWidget(QPushButton("Remove", clicked=self._rem_game))
-        f.addRow(self.games)
-        f.addRow(row)
+        line.addWidget(self.game_in, 1)
+        line.addWidget(button("Add", "plus", on=self._add_game))
+        line.addWidget(button("Remove", kind="ghost", on=self._rem_game))
+        g.body.addWidget(self.games)
+        g.body.addLayout(line)
         self.game_in.showPopup = self._fill_games
-        v.addWidget(g)
-        v.addStretch()
-        from PySide6.QtWidgets import QScrollArea
-        sa = QScrollArea()
-        sa.setWidgetResizable(True)
-        sa.setFrameShape(QScrollArea.NoFrame)
-        sa.setWidget(host)
-        return sa
+        right.addWidget(g)
+        left.addStretch()
+        right.addStretch()
+        return page
 
     def _fill_games(self) -> None:
         from PySide6.QtWidgets import QComboBox as _C
@@ -407,7 +446,7 @@ class ClipsPanel(QWidget):
         d = QFileDialog.getExistingDirectory(self, "Clips folder", str(self.c.folder()))
         if d:
             self._set(folder=d)
-            self.folder.setText(d)
+            self.folder_edit.setText(d)
             self.refresh_library()
 
     def _set(self, **kw) -> None:

@@ -10,6 +10,8 @@ from PySide6.QtWidgets import (QHBoxLayout, QLabel, QMenu, QPushButton, QScrollA
 
 from .. import obs as O
 from ..engine import Engine
+from .looks import look
+from .widgets import set_icon
 
 DB_MIN, DB_MAX = -60.0, 0.0
 
@@ -23,6 +25,7 @@ class Meter(QWidget):
         self.hold = [DB_MIN, DB_MIN]
         self.hold_t = [0.0, 0.0]
         self.muted = False
+        self._shown = None
 
     def set_levels(self, lv) -> None:
         now = time.monotonic()
@@ -31,25 +34,29 @@ class Meter(QWidget):
             self.level[i] = v
             if v >= self.hold[i] or now - self.hold_t[i] > 1.2:
                 self.hold[i], self.hold_t[i] = v, now
-        self.update()
+        state = (*self.level, *self.hold, self.muted)
+        if state != self._shown:            # nothing moved (silence): nothing to repaint
+            self._shown = state
+            self.update()
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         w, h = self.width(), self.height()
-        p.fillRect(0, 0, w, h, QColor("#101315"))
+        col = look.colors()
+        p.fillRect(0, 0, w, h, QColor(col["panel2"]))
         grad = QLinearGradient(0, 0, w, 0)
-        grad.setColorAt(0.0, QColor("#4caf50"))
-        grad.setColorAt(0.7, QColor("#c8d84a"))
+        grad.setColorAt(0.0, QColor(col["accent"]))
+        grad.setColorAt(0.7, QColor(col["accent"]))
         grad.setColorAt(0.85, QColor("#e8a838"))
         grad.setColorAt(1.0, QColor("#e05555"))
         for i in range(2):
             y0, bh = 2 + i * 7, 6
             frac = (self.level[i] - DB_MIN) / (DB_MAX - DB_MIN)
             frac = max(0.0, min(1.0, frac))
-            p.fillRect(QRectF(2, y0, (w - 4) * frac, bh), QColor("#555") if self.muted else grad)
+            p.fillRect(QRectF(2, y0, (w - 4) * frac, bh), QColor(col["dim"]) if self.muted else grad)
             hf = max(0.0, min(1.0, (self.hold[i] - DB_MIN) / (DB_MAX - DB_MIN)))
-            p.fillRect(QRectF(2 + (w - 4) * hf - 1, y0, 2, bh), QColor("#ffffff"))
-        p.setPen(QPen(QColor("#3a4448")))
+            p.fillRect(QRectF(2 + (w - 4) * hf - 1, y0, 2, bh), QColor(col["text"]))
+        p.setPen(QPen(QColor(look.colors()["line2"])))
         for db in range(-60, 1, 10):
             x = 2 + (w - 4) * (db - DB_MIN) / (DB_MAX - DB_MIN)
             p.drawLine(QPointF(x, h - 3), QPointF(x, h))
@@ -67,7 +74,7 @@ class Row(QWidget):
         self.label = QLabel(self.name)
         self.label.setStyleSheet("font-weight:600;")
         self.db = QLabel("0.0 dB")
-        self.db.setStyleSheet("color:#8a9690;")
+        self.db.setObjectName("dim")
         top.addWidget(self.label, 1)
         top.addWidget(self.db)
         v.addLayout(top)
@@ -76,13 +83,13 @@ class Row(QWidget):
         row = QHBoxLayout()
         self.mute = QToolButton()
         self.mute.setCheckable(True)
-        self.mute.setText("🔊")
+        set_icon(self.mute, "volume")
         self.mute.toggled.connect(self._mute)
         self.slider = QSlider(Qt.Horizontal)
         self.slider.setRange(-600, 200)          # tenths of a dB
         self.slider.valueChanged.connect(self._vol)
         gear = QToolButton()
-        gear.setText("⚙")
+        set_icon(gear, "more")
         gear.setPopupMode(QToolButton.InstantPopup)
         gear.setMenu(self._menu())
         row.addWidget(self.mute)
@@ -115,7 +122,7 @@ class Row(QWidget):
         self.mute.blockSignals(True)
         m = bool(L.obs_source_muted(self.src))
         self.mute.setChecked(m)
-        self.mute.setText("🔇" if m else "🔊")
+        set_icon(self.mute, "mute" if m else "volume")
         self.meter.muted = m
         self.mute.blockSignals(False)
 
@@ -126,7 +133,7 @@ class Row(QWidget):
 
     def _mute(self, on: bool) -> None:
         self.mixer.E.lib.obs_source_set_muted(self.src, on)
-        self.mute.setText("🔇" if on else "🔊")
+        set_icon(self.mute, "mute" if on else "volume")
         self.meter.muted = on
 
     def _levels(self, mag, peak) -> None:      # libobs thread
@@ -160,8 +167,15 @@ class Mixer(QWidget):
         self.vl.addStretch()
         self.scroll.setWidget(self.host)
         self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.timer.start(40)
+        self.timer.timeout.connect(self._tick)     # runs only while the meters are on screen
+
+    def showEvent(self, e) -> None:
+        super().showEvent(e)
+        self.timer.start(33)
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        self.timer.stop()
 
     def refresh(self, scene_sources: list) -> None:
         """Rebuild rows: global audio channels + audio sources used by the shown scene."""

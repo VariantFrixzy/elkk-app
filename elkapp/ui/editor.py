@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QComboBox, QDialog, QDou
                                QLineEdit, QListWidget, QMessageBox, QProgressBar, QPushButton, QSlider, QSpinBox, QTabWidget,
                                QVBoxLayout, QWidget)
 
+from .looks import look
 from ..clips import Clips, ffmpeg_path
 from ..editor import Editor
 
@@ -41,7 +42,7 @@ class Timeline(QWidget):
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), QColor("#101315"))
+        p.fillRect(self.rect(), QColor(look.colors()["panel2"]))
         if self.ed.wave:
             from PySide6.QtGui import QPixmap
             pm = QPixmap(self.ed.wave)
@@ -54,7 +55,7 @@ class Timeline(QWidget):
             col = QColor("#3f7a45" if i != self.ed.sel else "#7fc98a")
             col.setAlpha(150)
             p.fillRect(r, col)
-            p.setPen(QPen(QColor("#9fd18b"), 1))
+            p.setPen(QPen(QColor(look.colors()["accent"]), 1))
             p.drawRect(r)
             if s.get("speed", 1) != 1 or s.get("mute"):
                 p.setPen(QColor("#fff"))

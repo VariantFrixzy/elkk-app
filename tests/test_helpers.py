@@ -1,10 +1,13 @@
 """Unit tests for the pure helpers (no libobs, no Qt). Run: .venv\\Scripts\\python -m pytest -q"""
+import hashlib
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from elkapp import clips, editor, settings, winutil  # noqa: E402
+from elkapp import clips, editor, settings, update, winutil  # noqa: E402
 from elkapp.core import fmt_name  # noqa: E402
 
 
@@ -101,3 +104,26 @@ def test_monitor_ids_follow_position_not_order(monkeypatch):
     choices = [("B: 1080x1920 @ -1080,-595", "b"), ("A: 1920x1080 @ 0,0 (Primary Monitor)", "a")]
     fake = SimpleNamespace(core=SimpleNamespace(engine=SimpleNamespace(property_choices=lambda *a: choices)))
     assert Clips.monitor_ids(fake) == ["a", "b"]
+
+
+def test_update_is_offered_only_for_a_newer_release_that_can_be_checked():
+    asset = {"name": update.ASSET, "size": 3, "digest": "sha256:ab", "browser_download_url": update.REPO + "/releases/download/v1.2.0/x.exe"}
+    release = {"tag_name": "v1.2.0", "assets": [asset]}
+    assert update.newer(release, "1.1.0")["version"] == "1.2.0"
+    assert update.newer(release, "1.2.0") is None
+    assert update.newer(release, "1.10.0") is None
+    assert update.newer({**release, "prerelease": True}, "1.1.0") is None
+    assert update.newer({**release, "assets": [{**asset, "digest": None}]}, "1.1.0") is None
+    assert update.newer({**release, "assets": [{**asset, "browser_download_url": "https://example.com/x.exe"}]}, "1.1.0") is None
+
+
+def test_update_download_keeps_only_a_file_with_the_right_checksum(tmp_path):
+    src = tmp_path / "server.bin"
+    src.write_bytes(b"new version")
+    good = hashlib.sha256(b"new version").hexdigest()
+    got = update.download({"url": src.as_uri(), "sha256": good, "size": 11}, folder=tmp_path)
+    assert got.read_bytes() == b"new version"
+    got.unlink()
+    with pytest.raises(ValueError):
+        update.download({"url": src.as_uri(), "sha256": "0" * 64, "size": 11}, folder=tmp_path)
+    assert not (tmp_path / update.ASSET).exists()

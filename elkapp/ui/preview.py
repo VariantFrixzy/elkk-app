@@ -4,7 +4,7 @@ from __future__ import annotations
 import ctypes as C
 import math
 
-from PySide6.QtCore import QPoint, QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt, QTimer, Signal
 from PySide6.QtGui import QCursor
 from PySide6.QtWidgets import QWidget
 
@@ -41,6 +41,7 @@ class Preview(QWidget):
         super().__init__(parent)
         self.E = engine
         self.mode = mode
+        self.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
         self.setAttribute(Qt.WA_NativeWindow, True)
         self.setAttribute(Qt.WA_PaintOnScreen, True)
         self.setAttribute(Qt.WA_NoSystemBackground, True)
@@ -49,6 +50,7 @@ class Preview(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(160, 90)
         self.display = None
+        self.background = 0xFF1B1B1F
         self._cb = DRAW_CB(self._draw)
         self.scene_src = None        # source drawn instead of the program output (studio preview)
         self.edit_src = None
@@ -71,9 +73,15 @@ class Preview(QWidget):
         dpr = self.devicePixelRatioF()
         w, h = max(2, int(self.width() * dpr)), max(2, int(self.height() * dpr))
         data = O.InitData(int(self.winId()), w, h, 2, O.GS_RGBA, 0, 0)
-        self.display = self.E.lib.obs_display_create(C.byref(data), 0xFF1B1B1F)
+        self.display = self.E.lib.obs_display_create(C.byref(data), self.background)
         if self.display:
             self.E.lib.obs_display_add_draw_callback(self.display, C.cast(self._cb, O.P), None)
+
+    def set_background(self, r: int, g: int, b: int) -> None:
+        """Colour around the canvas, to match the card the preview sits in."""
+        self.background = 0xFF000000 | (b << 16) | (g << 8) | r
+        if self.display:
+            self.E.lib.obs_display_set_background_color(self.display, self.background)
 
     def destroy_display(self) -> None:
         if self.display:
@@ -88,7 +96,24 @@ class Preview(QWidget):
 
     def showEvent(self, e) -> None:
         super().showEvent(e)
+        w = self.parentWidget()
+        while w and not w.isWindow():
+            w.installEventFilter(self)
+            w = w.parentWidget()
         self.ensure_display()
+        self._follow()
+
+    def eventFilter(self, obj, e) -> bool:
+        if e.type() == QEvent.Move:     # Qt leaves this native window behind when only an ancestor moves
+            QTimer.singleShot(0, self, self._follow)
+        return False
+
+    def _follow(self) -> None:
+        win, handle = self.nativeParentWidget(), self.windowHandle()
+        if win and handle and self.isVisible():
+            pos = self.mapTo(win, QPoint(0, 0))
+            if handle.position() != pos:
+                handle.setPosition(pos)
 
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)

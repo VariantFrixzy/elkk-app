@@ -16,8 +16,8 @@ ver = sys.argv[2]
 dest.mkdir(parents=True, exist_ok=True)
 
 JOBS = {
-    "installer": (root / "dist" / "Elkk-App-Setup.exe", f"Elkk-App-Setup-{ver}.exe"),
-    "portable": (root / "dist" / f"Elkk-App-{ver}-portable.zip", f"Elkk-App-{ver}-portable.zip"),
+    "installer": (root / "dist" / "Elkk-Studio-Setup.exe", f"Elkk-Studio-Setup-{ver}.exe"),
+    "portable": (root / "dist" / f"Elkk-Studio-{ver}-portable.zip", f"Elkk-Studio-{ver}-portable.zip"),
 }
 manifests = {}
 for key, (src, name) in JOBS.items():
@@ -30,7 +30,7 @@ for key, (src, name) in JOBS.items():
     manifests[key] = {"version": ver, "name": name, "size": len(data), "sha256": hashlib.sha256(data).hexdigest(), "parts": parts}
     (dest / f"{key}.json").write_text(json.dumps(manifests[key], indent=1), "utf-8")
     print(key, name, len(data), "bytes in", len(parts), "parts, sha256", manifests[key]["sha256"])
-shutil.copy2(root / "dist" / f"Elkk-App-{ver}-source.zip", dest / f"Elkk-App-{ver}-source.zip")
+shutil.copy2(root / "dist" / f"Elkk-Studio-{ver}-source.zip", dest / f"Elkk-Studio-{ver}-source.zip")
 (dest / "release.json").write_text(json.dumps({"version": ver, "installer": manifests["installer"]["size"],
                                                "portable": manifests["portable"]["size"],
                                                "sha256": manifests["installer"]["sha256"]}, indent=1), "utf-8")

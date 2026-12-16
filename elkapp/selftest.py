@@ -1,9 +1,30 @@
-"""`Elkk.exe --selftest <folder>`: headless check of the engine in the packaged app. Writes <folder>\\selftest.json."""
+"""`Elkk.exe --selftest <folder>`: check of the engine and the (hidden) window in the packaged app.
+Writes <folder>\\selftest.json and <folder>\\ui.png."""
 from __future__ import annotations
 
 import json
 import time
 from pathlib import Path
+
+
+def _window(core, out: Path) -> dict:
+    """Builds the main window without showing it: finds missing Qt modules or data files in a packaged build."""
+    from PySide6.QtGui import QFontDatabase
+    from PySide6.QtWidgets import QApplication
+
+    from .clips import Clips
+    from .ui import theme
+    from .ui.mainwindow import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    theme.apply(app, out / "data")
+    clips = Clips(core)
+    clips.update({"folder": str(out / "clips")})
+    win = MainWindow(core, clips)
+    win.resize(1360, 860)
+    drawn = win.grab().save(str(out / "ui.png"))
+    win.tray.hide()
+    return {"font": "Poppins" in QFontDatabase.families(), "drawn": bool(drawn)}
 
 
 def run(out: Path) -> int:
@@ -38,7 +59,7 @@ def run(out: Path) -> int:
         core.stop_record()
         time.sleep(2)
         core.drain()
-        files = list((out / "rec").glob("*.*"))
+        files = [p for p in (out / "rec").glob("*.*") if p.is_file()]
         res["checks"]["recording_bytes"] = files[0].stat().st_size if files else 0
         ok, msg = core.start_replay_basic()
         res["checks"]["replay_started"] = [ok, msg]
@@ -49,10 +70,12 @@ def run(out: Path) -> int:
         time.sleep(1.5)
         clips = [p for p in (out / "rec").glob("Replay*.*")]
         res["checks"]["replay_saved"] = [bool(saved), clips[0].stat().st_size if clips else 0]
+        res["checks"]["ui"] = _window(core, out)
+        core.engine.fast_exit = True        # the process ends right after this (see main.py)
         core.shutdown()
         c = res["checks"]
         good = (c["sdr_white_nits"] > 0 and c["encoders"] and c["record_started"][0] and c["recording_bytes"] > 50_000 and c["replay_started"][0]
-                and c["replay_saved"][1] > 50_000)
+                and c["replay_saved"][1] > 50_000 and c["ui"]["font"] and c["ui"]["drawn"])
         return done(0 if good else 2)
     except Exception as e:  # noqa: BLE001
         import traceback
