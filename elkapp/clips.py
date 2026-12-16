@@ -77,7 +77,7 @@ def kind_of(p: Path) -> str:
 def mux_args(container: str, codec: str) -> list[str]:
     args: list[str] = []
     if container in ("mp4", "mov"):
-        args += ["-movflags", "+faststart", "-bsf:a", "aac_adtstoasc"]
+        args += ["-movflags", "+faststart"]      # ffmpeg adds aac_adtstoasc by itself when the source needs it
         if codec == "hevc":
             args += ["-tag:v", "hvc1"]
     return args
