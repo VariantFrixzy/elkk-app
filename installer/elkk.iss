@@ -25,6 +25,10 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 WizardStyle=modern
 LicenseFile=..\LICENSE
+InfoBeforeFile=..\PRIVACY.md
+VersionInfoVersion={#AppVersion}
+VersionInfoProductName=Elkk Studio
+VersionInfoProductVersion={#AppVersion}
 CloseApplications=yes
 
 [Tasks]

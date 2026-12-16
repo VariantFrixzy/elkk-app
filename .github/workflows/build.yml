@@ -1,0 +1,45 @@
+# Builds the release files from this repository, so a signature can be traced back to the source.
+# Signing steps are added once SignPath Foundation accepts the project.
+name: build
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.15"
+      - name: Python packages
+        run: |
+          py -3.15 -m venv .venv
+          .venv\Scripts\python -m pip install PySide6-Essentials==6.12.1 PySide6-Addons==6.12.1 pyinstaller==6.22.3 pytest
+      - name: libobs from the official OBS Studio release
+        run: |
+          $zip = "$env:RUNNER_TEMP\obs.zip"
+          Invoke-WebRequest https://github.com/obsproject/obs-studio/releases/download/33.0.3/OBS-Studio-33.0.3-Windows-x64.zip -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne "18a68c325adbda6f6082d5281021a8d1e35a6432842800618e8690b71925c107") { throw "OBS download does not match" }
+          Expand-Archive $zip "$env:RUNNER_TEMP\obs"
+          .venv\Scripts\python tools\make_runtime.py "$env:RUNNER_TEMP\obs"
+      - name: Inno Setup
+        run: choco install innosetup -y --no-progress
+      - name: Tests
+        run: .venv\Scripts\python -m pytest -q tests
+      - name: Build
+        env:
+          GOOGLE_CLIENT_JSON: ${{ secrets.GOOGLE_CLIENT_JSON }}
+        run: |
+          if ($env:GOOGLE_CLIENT_JSON) { Set-Content elkapp\google_client.json $env:GOOGLE_CLIENT_JSON }
+          $version = (Select-String -Path elkapp\__init__.py -Pattern '__version__ = "([\d.]+)"').Matches[0].Groups[1].Value
+          powershell -ExecutionPolicy Bypass -File tools\build.ps1 -Version $version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: elkk-studio
+          path: |
+            dist/Elkk-Studio-Setup.exe
+            dist/Elkk-Studio-*-portable.zip

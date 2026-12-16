@@ -20,8 +20,8 @@ Elkk Studio is not affiliated with or endorsed by the OBS Project.
 | Import | Settings and scenes from OBS Studio and Streamlabs; looks and sounds from ELKK Tweaks (installed or a shared .zip) |
 | Stats | CPU, memory, disk space, FPS, render time, missed and dropped frames, bitrate |
 | Clipper | Instant replay (always recording the last 10-120 seconds), one-key clip save, game auto-detection and per-game folders, clip recording, screenshots, mic gate/denoise, hotbar overlay, toast notifications, clip library with thumbnails, trim/GIF/WebM/TikTok/MP3 export, and a clip editor (cuts, speed, colour, titles, fades, aspect ratio, render) |
-| Updates | The app tells you when a new version is out and installs it from GitHub when you say so (checksum verified). Help, Check for updates. |
-| Privacy | No telemetry, no accounts, no network access except what you start (streaming, the Twitch or YouTube sign-in, the optional FFmpeg download for export tools) and a once-a-day version check on GitHub, which you can turn off in Settings. |
+| Updates | With automatic checks on, a new version found when the app starts is installed from GitHub (checksum verified); otherwise it asks first. Help, Check for updates. |
+| Privacy | No telemetry, no accounts, no network access except what you start (streaming, the Twitch or YouTube sign-in, the optional FFmpeg download for export tools) and a version check on GitHub at start and once a day, which you can turn off in Settings. See [PRIVACY.md](PRIVACY.md). |
 
 ### Known gaps
 
@@ -33,6 +33,14 @@ These are the things that are missing or reduced compared with OBS Studio and wi
 - The ELKK Tweaks multi-clip video editor is a single-clip editor in Elkk Studio (timeline cuts, speed, colour, titles, fades, aspect ratio, render).
 - The replay buffer is held in RAM (up to about 150 MB for 30 seconds at the default quality), not in disk segments as in ELKK Tweaks.
 - VLC video source, NDI, Decklink, AJA, websockets and scripting are not bundled.
+
+## Code signing policy
+
+Releases are **not signed yet**. An application to the SignPath Foundation's free program for open-source projects is being prepared. Once it is accepted: free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- Committers, reviewers and approvers: [VariantFrixzy](https://github.com/VariantFrixzy)
+- Privacy policy: [PRIVACY.md](PRIVACY.md)
+- Signed files are built from this repository by [GitHub Actions](.github/workflows/build.yml), and each signing request is approved by hand.
 
 ## Run it
 

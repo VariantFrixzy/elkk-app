@@ -10,7 +10,16 @@ if (-not (Test-Path "runtime\bin\obs.dll")) { & $py tools\make_runtime.py }
 if (-not (Test-Path "assets\elkk.ico")) { & $py tools\make_icon.py }
 
 Remove-Item build, dist -Recurse -Force -ErrorAction SilentlyContinue
-& $py -m PyInstaller --noconfirm --clean --onedir --windowed --name Elkk --icon assets\elkk.ico `
+# name and version inside Elkk.exe (code signing checks them)
+$v = (@($Version.Split(".")) + "0")[0..3] -join ", "
+@"
+VSVersionInfo(ffi=FixedFileInfo(filevers=($v), prodvers=($v)), kids=[StringFileInfo([StringTable('040904B0', [
+  StringStruct('ProductName', 'Elkk Studio'), StringStruct('ProductVersion', '$Version'),
+  StringStruct('FileDescription', 'Elkk Studio'), StringStruct('FileVersion', '$Version'),
+  StringStruct('CompanyName', 'Elkk'), StringStruct('LegalCopyright', 'GPL-2.0-or-later'),
+  StringStruct('OriginalFilename', 'Elkk.exe')])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])])
+"@ | Set-Content version_info.txt
+& $py -m PyInstaller --noconfirm --clean --onedir --windowed --name Elkk --icon assets\elkk.ico --version-file (Join-Path $root "version_info.txt") `
     --exclude-module tkinter --exclude-module pytest --exclude-module unittest `
     --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick --exclude-module PySide6.Qt3DCore `
     launcher.py
@@ -22,7 +31,7 @@ Copy-Item runtime (Join-Path $app "runtime") -Recurse
 foreach ($h in "obs-ffmpeg-mux.exe", "obs-nvenc-test.exe", "obs-amf-test.exe", "obs-qsv-test.exe") {
     Copy-Item (Join-Path $root "runtime\bin\$h") $app -ErrorAction SilentlyContinue
 }
-Copy-Item LICENSE, README.md, THIRD_PARTY.md $app
+Copy-Item LICENSE, README.md, THIRD_PARTY.md, PRIVACY.md $app
 Copy-Item assets\elkk.ico $app
 if (Test-Path elkapp\google_client.json) { Copy-Item elkapp\google_client.json $app }   # "Connect YouTube"
 else { Write-Warning "elkapp\google_client.json is missing: this build has no Connect YouTube button" }
@@ -33,6 +42,7 @@ Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $app -DestinationPath $zip -CompressionLevel Optimal
 
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+if (-not (Test-Path $iscc)) { $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }   # build server
 & $iscc "/DAppVersion=$Version" installer\elkk.iss
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 Get-ChildItem dist | Where-Object { -not $_.PSIsContainer } | Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }
