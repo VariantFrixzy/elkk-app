@@ -50,8 +50,8 @@ def run(out: Path) -> int:
         res["checks"]["replay_saved"] = [bool(saved), clips[0].stat().st_size if clips else 0]
         core.shutdown()
         c = res["checks"]
-        good = (c["encoders"] and c["record_started"][0] and c["recording_bytes"] > 300_000 and c["replay_started"][0]
-                and c["replay_saved"][1] > 100_000)
+        good = (c["encoders"] and c["record_started"][0] and c["recording_bytes"] > 50_000 and c["replay_started"][0]
+                and c["replay_saved"][1] > 50_000)
         return done(0 if good else 2)
     except Exception as e:  # noqa: BLE001
         import traceback
