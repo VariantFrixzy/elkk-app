@@ -60,6 +60,21 @@ def steps(win: MainWindow, core: Core, clips: Clips):
     check("sources tree populated", win.tree.topLevelItemCount() >= 2, str(win.tree.topLevelItemCount()))
     win.tree.setCurrentItem(win.tree.topLevelItem(0))
     yield 1500
+    # mouse drag in the preview moves the selected item
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    prev = win.edit_prev
+    sc, ox, oy, _, _ = prev._layout()
+    dpr = prev.devicePixelRatioF()
+    p0 = QPoint(int((ox + (100 + 320) * sc) / dpr), int((oy + (100 + 120) * sc) / dpr))
+    before = E.item_xform(item)["x"]
+    QTest.mousePress(prev, Qt.LeftButton, pos=p0)
+    for k in range(1, 9):
+        QTest.mouseMove(prev, p0 + QPoint(12 * k, 5 * k))
+        QApplication.processEvents()
+    QTest.mouseRelease(prev, Qt.LeftButton, pos=p0 + QPoint(96, 40))
+    after = E.item_xform(item)["x"]
+    check("drag moves item in preview", abs(after - before) > 20, f"{before:.0f} -> {after:.0f}")
     shot(win, "02-source-added")
     # studio mode
     win.studio_act.setChecked(True)

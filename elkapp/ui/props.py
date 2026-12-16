@@ -77,7 +77,7 @@ class PropsForm(QWidget):
         L = self.E.lib
         if self.props:
             L.obs_properties_destroy(self.props)
-        self.props = L.obs_source_get_properties(self.src)
+        self.props = L.obs_source_properties(self.src)
         if self.props:
             L.obs_properties_apply_settings(self.props, self.data)
         host = QWidget()

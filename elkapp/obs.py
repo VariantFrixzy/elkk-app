@@ -105,7 +105,7 @@ _SIGS = [
     ("obs_source_get_name", c_char_p, [P]), ("obs_source_set_name", None, [P, c_char_p]),
     ("obs_source_get_id", c_char_p, [P]), ("obs_source_get_type", c_int, [P]),
     ("obs_source_get_output_flags", c_uint32, [P]),
-    ("obs_source_get_properties", P, [P]), ("obs_source_properties_by_id", None, []) if False else None,
+    ("obs_source_properties", P, [P]),
     ("obs_get_source_properties", P, [c_char_p]),
     ("obs_source_filter_add", None, [P, P]), ("obs_source_filter_remove", None, [P, P]),
     ("obs_source_enum_filters", None, [P, P, P]), ("obs_source_get_filter_by_name", P, [P, c_char_p]),
@@ -151,7 +151,9 @@ _SIGS = [
     # data
     ("obs_data_create", P, []), ("obs_data_release", None, [P]), ("obs_data_addref", None, [P]),
     ("obs_data_create_from_json", P, [c_char_p]), ("obs_data_get_json", c_char_p, [P]),
-    ("obs_data_get_full_json", c_char_p, [P]),
+    ("obs_data_clear", None, [P]),
+    ("obs_property_int_type", c_int, [P]), ("obs_property_float_type", c_int, [P]), ("obs_property_group_content", P, [P]),
+    ("obs_property_int_suffix", c_char_p, [P]), ("obs_property_float_suffix", c_char_p, [P]),
     ("obs_data_set_string", None, [P, c_char_p, c_char_p]), ("obs_data_set_int", None, [P, c_char_p, C.c_longlong]),
     ("obs_data_set_double", None, [P, c_char_p, c_double]), ("obs_data_set_bool", None, [P, c_char_p, c_bool]),
     ("obs_data_set_obj", None, [P, c_char_p, P]), ("obs_data_set_array", None, [P, c_char_p, P]),
@@ -211,7 +213,6 @@ _SIGS = [
     ("obs_volmeter_create", P, [c_int]), ("obs_volmeter_destroy", None, [P]),
     ("obs_volmeter_attach_source", c_bool, [P, P]), ("obs_volmeter_detach_source", None, [P]),
     ("obs_volmeter_add_callback", None, [P, P, P]), ("obs_volmeter_remove_callback", None, [P, P, P]),
-    ("obs_volmeter_set_update_interval", None, [P, c_uint32]),
     # frontend-less hotkeys
     ("obs_hotkey_inject_event", None, [P, c_bool]) if False else None,
     # graphics
