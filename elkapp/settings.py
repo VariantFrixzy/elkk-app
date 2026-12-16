@@ -37,7 +37,7 @@ DEFAULTS = {
         # the recording's own choices; empty / 0 / -1 means "same as the stream" (profiles from before the split)
         "rec_encoder": "", "rec_audio_bitrate": 0, "rec_rate_control": "VBR", "rec_keyint": -1, "rec_preset": "",
     },
-    "stream": {"service": "Custom", "server": "", "key_enc": ""},
+    "stream": {"service": "Custom", "server": "", "key_enc": "", "site": ""},
     "hotkeys": {"stream": "", "record": "", "replay_toggle": "", "replay_save": "", "vcam": "",
                 "studio_transition": "", "mute_mic": ""},
     "ui": {"theme": "dark", "studio_mode": False, "stats_visible": True, "snap": True, "preview_on": True,

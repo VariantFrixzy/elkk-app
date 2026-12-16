@@ -108,3 +108,13 @@ def test_cancel_stops_without_asking_twitch():
     cancel.set()
     assert connect.twitch_finish({"device_code": "d"}, cancel, t) is None
     assert not t.calls
+
+
+def test_a_target_that_can_be_sent_to():
+    from elkapp.outputs import SERVERS, YOUTUBE, fix_target
+    assert fix_target("YouTube - RTMPS", "auto") == (YOUTUBE, SERVERS[YOUTUBE])          # was "bad path"
+    assert fix_target("YouTube - HLS", "https://a.upload.youtube.com/x") == (YOUTUBE, SERVERS[YOUTUBE])
+    assert fix_target("YouTube - RTMPS", "rtmps://b.example/live2") == (YOUTUBE, "rtmps://b.example/live2")
+    assert fix_target("Facebook Live", "") == ("Facebook Live", SERVERS["Facebook Live"])
+    assert fix_target("Twitch", "auto") == ("Twitch", "auto")
+    assert fix_target("Custom", "rtmp://x/y") == ("Custom", "rtmp://x/y")

@@ -1,6 +1,6 @@
 # Builds dist\Elkk (PyInstaller onedir + libobs runtime), the portable zip and Elkk-Studio-Setup.exe.
 # Needs: .venv with PySide6 + pyinstaller (see README), runtime\ (python tools\make_runtime.py), Inno Setup 6.
-param([string]$Version = "1.2.1")
+param([string]$Version = "1.2.2")
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot
 Set-Location $root

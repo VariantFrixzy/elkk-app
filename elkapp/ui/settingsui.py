@@ -24,6 +24,9 @@ HK_LABELS = {"stream": "Start / stop streaming", "record": "Start / stop recordi
 
 TIKTOK = "TikTok"
 TIKTOK_URL = "https://livecenter.tiktok.com/producer"
+KICK = "Kick"                                  # not in OBS's list: server and key are pasted, like Custom
+YOUTUBE = "YouTube"                            # shown name of OBS's "YouTube - RTMPS"
+TOP_SERVICES = ("Twitch", YOUTUBE, KICK, TIKTOK, "Facebook Live")
 
 
 def sort_paste(text: str) -> tuple[str, str]:
@@ -127,13 +130,17 @@ class SettingsDialog(QDialog):
         s = self.st["stream"]
         self.s_service = QComboBox()
         self.s_service.addItem("Custom...")
-        self.s_service.addItem(TIKTOK)
-        self.s_service.addItems([n for n in services(self.core) if n != TIKTOK])
-        saved = s["service"] if s["service"] not in ("Custom", "") else "Custom..."
+        self.s_service.addItems(TOP_SERVICES)
+        saved = s["service"] if s["service"] not in ("Custom", "") else s.get("site") or "Custom..."
+        if saved.startswith(YOUTUBE):
+            saved = YOUTUBE
+        if saved != "Custom..." and self.s_service.findText(saved) < 0:
+            self.s_service.addItem(saved)      # picked before, or imported from OBS: keep it
         if saved == "Custom..." and "tiktok" in s.get("server", "").lower():
             saved = TIKTOK
         self.s_service.setCurrentText(saved)
         self.s_server = QLineEdit(s.get("server", ""))
+        self.s_service.activated.connect(self._service_picked)
         self.s_server.setPlaceholderText("rtmp://..., rtmps://..., srt://host:port or 'auto' for a service")
         self.s_key = QLineEdit(self.st.stream_key())
         self.s_key.setEchoMode(QLineEdit.Password)
@@ -185,11 +192,23 @@ class SettingsDialog(QDialog):
         tt.setVisible(self.s_service.currentText() == TIKTOK)
         self.s_service.currentTextChanged.connect(lambda t: tt.setVisible(t == TIKTOK))
         note = QLabel("Your stream key is encrypted with Windows (DPAPI) for your account and never leaves this PC except to your streaming service. "
-                      "Kick and other sites:choose Custom and paste the server URL and key they show you. SRT works too (srt://...).")
+                      "Kick: paste the server URL and key from your Kick dashboard. Other sites: choose Custom. SRT works too (srt://...).")
         note.setWordWrap(True)
         note.setStyleSheet("color:#8a9690;")
         f.addRow(note)
         return w
+
+    def _service_picked(self) -> None:
+        """The server belongs to the service: never send one service's key to another's server."""
+        name = self.s_service.currentText()
+        if name == "Twitch":
+            self.s_server.setText("auto")
+        elif name == YOUTUBE:
+            self.s_server.setText(OUT.SERVERS[OUT.YOUTUBE])
+        elif name in OUT.SERVERS:
+            self.s_server.setText(OUT.SERVERS[name])
+        elif name in (KICK, TIKTOK):
+            self.s_server.clear()
 
     def _connect_twitch(self) -> None:
         self._connect(self.tw_btn, "Twitch", connect.twitch_start, connect.twitch_finish)
@@ -242,7 +261,7 @@ class SettingsDialog(QDialog):
             self.tw_state.setText(f"Could not connect: {got}")
         else:
             service, name, key, *server = got     # YouTube also says where to send; Twitch picks by itself
-            self.s_service.setCurrentText("Twitch" if service == "Twitch" else "YouTube - RTMPS")
+            self.s_service.setCurrentText("Twitch" if service == "Twitch" else YOUTUBE)
             self.s_server.setText(server[0] if server else "auto")
             self.s_key.setText(key)
             self.apply()
@@ -469,7 +488,8 @@ class SettingsDialog(QDialog):
                   check_updates=self.g_update.isChecked())
         st.clips["replay"] = self.g_replay.isChecked()
         svc = self.s_service.currentText()
-        st["stream"].update(service="Custom" if svc.startswith("Custom") or svc == TIKTOK else svc,server=self.s_server.text().strip())
+        st["stream"].update(site=KICK if svc == KICK else "", service="Custom" if svc.startswith("Custom") or svc in (TIKTOK, KICK)
+                            else OUT.YOUTUBE if svc == YOUTUBE else svc, server=self.s_server.text().strip())
         st.set_stream_key(self.s_key.text().strip())
         o = st["output"]
         o.update(mode="simple" if self.o_mode.currentIndex() == 0 else "advanced", stream_bitrate=self.o_vb.value(),

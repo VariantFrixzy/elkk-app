@@ -198,12 +198,30 @@ class Recorder(Output):
         return False
 
 
+YOUTUBE = "YouTube - RTMPS"
+SERVERS = {YOUTUBE: "rtmps://a.rtmps.youtube.com:443/live2", "Facebook Live": "rtmps://rtmp-api.facebook.com:443/rtmp/"}
+
+
+def fix_target(service: str, server: str) -> tuple[str, str]:
+    """A service and server that can actually be sent to. Only Twitch can pick its own server ("auto"), and
+    this app sends RTMP, so YouTube's HLS entry becomes RTMPS."""
+    server = (server or "").strip()
+    if (service or "").startswith("YouTube"):
+        service = YOUTUBE
+        if not server.lower().startswith(("rtmp://", "rtmps://")):
+            server = SERVERS[YOUTUBE]
+    elif service in SERVERS and server.lower() in ("", "auto"):
+        server = SERVERS[service]
+    return service, server
+
+
 class Streamer(Output):
     kind = "stream"
 
     def build(self, service: str, server: str, key: str, enc_id: str, enc_settings: dict,
               abitrate: int = 160, scaled=None) -> None:
         L = self.eng.lib
+        service, server = fix_target(service, server)
         proto = (server or "").lower().split("://")[0]
         self.make_video_encoder(enc_id, enc_settings, scaled)
         self.make_audio_encoders(1, abitrate)
