@@ -1,0 +1,7 @@
+.venv/
+runtime/
+build/
+dist/
+__pycache__/
+*.pyc
+*.spec.bak
