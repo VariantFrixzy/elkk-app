@@ -328,7 +328,7 @@ QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled {{ color: {c['dim']}; 
 QComboBox::drop-down {{ border: none; width: {S(22)}px; }}
 QComboBox::down-arrow {{ image: url("{arrow}"); width: {S(10)}px; height: {S(10)}px; }}
 QAbstractSpinBox::up-button, QAbstractSpinBox::down-button {{ width: 0; border: none; }}
-QComboBox QAbstractItemView {{ background: {c['panel2']}; border: 1px solid {c['line2']}; outline: none; padding: 4px; selection-background-color: {c['panel3']}; selection-color: {c['text']}; }}
+QComboBox QAbstractItemView, QListView#suggest {{ background: {c['panel2']}; border: 1px solid {c['line2']}; outline: none; padding: 4px; selection-background-color: {c['panel3']}; selection-color: {c['text']}; }}
 QListWidget, QTreeWidget, QTableWidget {{ background: transparent; border: none; outline: none; }}
 QListWidget::item, QTreeWidget::item {{ padding: {S(3) if compact else S(6)}px {S(4)}px; border-radius: {max(4, rs - 3)}px; }}
 QListWidget::item:hover, QTreeWidget::item:hover {{ background: {c['panel2']}; }}

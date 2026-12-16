@@ -289,7 +289,7 @@ class Hotbar(QWidget):
         live = self.win.core.streaming
         muted = bool(self.c.s.get("mic_muted")) or not self.c.s.get("mic")
         states = {"replay": "On" if st["replay"] else "Off", "record": "Recording" if st["recording"] else "Off",
-                  "live": "LIVE" if live else "Off", "mic": "Muted" if muted else "On"}
+                  "live": "LIVE" if live else "Off"}        # mic: just its name, the lit icon says it is on
         on = {"replay": st["replay"], "record": st["recording"], "live": live, "mic": not muted}
         for key, text, ico in TILES:
             b = self.tiles[key]

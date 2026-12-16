@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
+from PySide6.QtWidgets import (QCompleter, QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
@@ -240,6 +240,14 @@ class MainWindow(QMainWindow):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search  (Ctrl K)")
         self.search.returnPressed.connect(lambda: self._search_go(self.search.text()))
+        options = list(dict.fromkeys(o for name, _ in self._search_entries() for o in name.split("|")))
+        found = QCompleter(options, self.search)          # the list that drops down while typing
+        found.setFilterMode(Qt.MatchContains)
+        found.setCaseSensitivity(Qt.CaseInsensitive)
+        found.setMaxVisibleItems(10)
+        found.popup().setObjectName("suggest")
+        self.search.setCompleter(found)
+        found.activated.connect(lambda t: QTimer.singleShot(0, self, lambda: self._search_go(t)))   # after the box fills
         v.addWidget(self.search)
         self.nav_host = QWidget()
         self.nav_box = QVBoxLayout(self.nav_host)
@@ -354,21 +362,21 @@ class MainWindow(QMainWindow):
 
     def _search_entries(self) -> list:
         out = [(n, self.open_settings if k == "settings" else (lambda k=k: self.go(k))) for k, n, _ in NAV_PAGES]
-        for tab, words in (("themes", "Color themes Accent color Dark Light Logo colors"),
-                           ("schedule", "Day Night theme Theme while playing"),
-                           ("lookfeel", "Font Corner roundness Card opacity App size Compact High contrast Panel style"),
-                           ("background", "Background picture video Blur Darken"),
-                           ("sidebar", "Sidebar pages Slim sidebar width Pin Status card Search"),
-                           ("pages", "Studio Clips page order"),
-                           ("motion", "Animations Animation speed Visual effects Performance mode Pop-up windows"),
-                           ("sound", "Interface sounds Volume"),
+        for tab, words in (("themes", "Color themes|Accent color|Dark|Light|Logo colors"),
+                           ("schedule", "Day Night theme|Theme while playing"),
+                           ("lookfeel", "Font|Corner roundness|Card opacity|App size|Compact|High contrast|Panel style"),
+                           ("background", "Background picture|Background video|Blur|Darken"),
+                           ("sidebar", "Sidebar pages|Slim sidebar|Sidebar width|Pin|Status card|Search"),
+                           ("pages", "Studio page order|Clips page order"),
+                           ("motion", "Animations|Animation speed|Visual effects|Performance mode|Pop-up windows"),
+                           ("sound", "Interface sounds|Volume"),
                            ("keysounds", "Shortcut sounds"),
-                           ("music", "Music Sound library"),
-                           ("share", "Share Export Import friend")):
+                           ("music", "Music|Sound library"),
+                           ("share", "Share|Export|Import from a friend")):
             out.append((words, lambda t=tab: (self.go("customize"), self.customize.open_tab(t))))
-        out += [("Record recording", lambda: self.go("studio")), ("Stream live TikTok Twitch YouTube", self.open_settings),
-                ("Replay clip screenshot", lambda: self.go("clips")), ("Hotkeys shortcuts resolution microphone", lambda: self.go("clipsetup")),
-                ("Performance stats CPU FPS", self.show_stats)]
+        out += [("Record|Recording", lambda: self.go("studio")), ("Stream|Go live|TikTok|Twitch|YouTube", self.open_settings),
+                ("Instant replay|Clips|Screenshot", lambda: self.go("clips")), ("Hotkeys|Shortcuts|Resolution|Microphone", lambda: self.go("clipsetup")),
+                ("Performance stats|CPU|FPS", self.show_stats)]
         return out
 
     # ================================================================ studio page
@@ -1561,8 +1569,13 @@ class MainWindow(QMainWindow):
         b = {f"clip:{k}": v for k, v in self.clips.s["hotkeys"].items() if v}
         b.update({f"app:{k}": v for k, v in self.core.store["hotkeys"].items() if v})
         failed = self.hk.set(b)
-        if failed:
-            self.notify("These shortcuts are used by another program: " + ", ".join(f.split(":")[1] for f in failed), "error")
+        taken = sorted(winutil.pretty(b[f]) for f in failed)
+        ui = self.core.store["ui"]
+        if taken != ui.get("hotkeys_warned", []):       # say it once, not at every start and every Apply
+            ui["hotkeys_warned"] = taken
+            self.core.store.save()
+            if taken:
+                self.notify(f"Another program already uses {', '.join(taken)}. Pick different keys in Clip setup.", "error")
 
     def _on_hotkey(self, name: str) -> None:
         kind, _, act = name.partition(":")

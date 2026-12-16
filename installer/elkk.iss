@@ -1,6 +1,6 @@
 ; Inno Setup script for Elkk Studio (called Elkk App in 1.0.0). Build with tools\build.ps1.
 #ifndef AppVersion
-  #define AppVersion "1.2.5"
+  #define AppVersion "1.2.6"
 #endif
 
 [Setup]

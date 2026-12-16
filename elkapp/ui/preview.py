@@ -12,12 +12,35 @@ from .. import obs as O
 from ..engine import DRAW_CB, Engine
 
 HANDLE_PX = 9
-SNAP_PX = 9
+SNAP_PX = 10        # OBS's default snap distance, in screen pixels
+DRAG_PX = 3         # a click that wobbles less than this moves nothing
 ROT_OFFSET = 28
 
 
 def _dist(a, b) -> float:
     return math.hypot(a[0] - b[0], a[1] - b[1])
+
+
+def _bounds(pts) -> tuple[float, float, float, float]:
+    """(left, top, right, bottom) around some points."""
+    xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def snap_offset(box, canvas, others, tol) -> tuple[float, float]:
+    """How far to push `box` (left, top, right, bottom) so it snaps, the way OBS does it: screen edges first,
+    then edges of other sources that sit beside it. Centres are not snapped to (OBS's default)."""
+    found = []
+    for axis in (0, 1):
+        lo, hi, size, side = box[axis], box[axis + 2], canvas[axis], 1 - axis
+        screen = [d for d in (-lo, size - hi) if abs(d) < tol]
+        if screen:
+            found.append(screen[0])
+            continue
+        near = [d for o in others if box[side] < o[side + 2] and box[side + 2] > o[side]        # beside it, not far away
+                for d in (o[axis + 2] - lo, o[axis] - hi) if abs(d) < tol]
+        found.append(min(near, key=abs, default=0.0))
+    return found[0], found[1]
 
 
 def _in_poly(p, poly) -> bool:
@@ -62,7 +85,6 @@ class Preview(QWidget):
         self.safe_areas = False
         self._drag: dict | None = None
         self._canvas = (1920, 1080)
-        self._guides: list[tuple[float, float, float, float]] = []
 
     def paintEngine(self):          # libobs paints, not Qt
         return None
@@ -207,8 +229,6 @@ class Preview(QWidget):
             for hx, hy in self._handle_pts(c):
                 self._lines([(hx - hs, hy - hs), (hx + hs, hy - hs), (hx - hs, hy + hs), (hx + hs, hy + hs)],
                             (0.25, 0.65, 1.0, 1.0), 4)
-        for g in self._guides:
-            self._lines([(g[0], g[1]), (g[2], g[3])], (1.0, 0.3, 0.3, 1.0), O.GS_LINES)
         if self.safe_areas:
             cw, ch = self._canvas
             for f in (0.9, 0.8):
@@ -292,8 +312,15 @@ class Preview(QWidget):
         h = self._handle_at(p)
         if h:
             it = self.sel[0]
-            self._drag = {"kind": "rotate" if h == (9, 9) else "resize", "h": h, "it": it, "p0": p,
-                          "alt": bool(e.modifiers() & Qt.AltModifier), "x0": E.item_xform(it), "c0": E.item_corners(it)}
+            c0 = E.item_corners(it)
+            grab = (0.0, 0.0)           # from the mouse to the handle's centre, so the edge does not jump
+            if h != (9, 9):
+                order = [(0, 0), (0.5, 0), (1, 0), (1, 0.5), (1, 1), (0.5, 1), (0, 1), (0, 0.5)]
+                pt = self._handle_pts(c0)[order.index(h)]
+                grab = (pt[0] - p[0], pt[1] - p[1])
+            self._drag = {"kind": "rotate" if h == (9, 9) else "resize", "h": h, "it": it, "p0": p, "grab": grab,
+                          "alt": bool(e.modifiers() & Qt.AltModifier), "x0": E.item_xform(it), "c0": c0,
+                          "others": self._other_boxes(), "from": e.position(), "moved": False}
             return
         its = self._items_top_first()
         hit = self._hit_item(p, its)
@@ -304,8 +331,10 @@ class Preview(QWidget):
                     self.select(ids)
                 elif hit not in self.sel:
                     self.select([hit])
-                if all(not L.obs_sceneitem_locked(i) for i in self.sel):
-                    self._drag = {"kind": "move", "p0": p, "starts": [(i, E.item_xform(i)) for i in self.sel]}
+                if self.sel and all(not L.obs_sceneitem_locked(i) for i in self.sel):
+                    self._drag = {"kind": "move", "p0": p, "starts": [(i, E.item_xform(i)) for i in self.sel],
+                                  "box": _bounds([c for i in self.sel for c in E.item_corners(i)]),
+                                  "others": self._other_boxes(), "from": e.position(), "moved": False}
             else:
                 self.select([])
         finally:
@@ -321,11 +350,15 @@ class Preview(QWidget):
             self.setCursor(self._cursor_for(h) if h else Qt.ArrowCursor)
             return
         E = self.E
+        if not d["moved"]:
+            if (e.position() - d["from"]).manhattanLength() < DRAG_PX:
+                return
+            d["moved"] = True
         if d["kind"] == "move":
             dx, dy = p[0] - d["p0"][0], p[1] - d["p0"][1]
-            self._guides = []
-            if self.snap and len(d["starts"]) >= 1 and not (e.modifiers() & Qt.AltModifier):
+            if self.snap and not (e.modifiers() & Qt.ControlModifier):      # Ctrl = no snapping, as in OBS
                 dx, dy = self._snap_move(d, dx, dy)
+            dx, dy = round(dx), round(dy)
             for it, x0 in d["starts"]:
                 E.set_item_xform(it, x=x0["x"] + dx, y=x0["y"] + dy)
         elif d["kind"] == "rotate":
@@ -346,39 +379,22 @@ class Preview(QWidget):
         self.item_changed.emit()
 
     def mouseReleaseEvent(self, e) -> None:
-        dragged, self._drag = self._drag is not None, None
-        self._guides = []
-        if dragged:
+        d, self._drag = self._drag, None
+        if d and d["moved"]:
             self.edited.emit()
 
-    def _snap_move(self, d, dx, dy):
-        E = self.E
-        cw, ch = self._canvas
-        tol = self._screen_len(SNAP_PX)
-        it0, x0 = d["starts"][0]
-        c0 = E.item_corners(it0)
-        xs = [min(p[0] for p in c0), max(p[0] for p in c0)]
-        ys = [min(p[1] for p in c0), max(p[1] for p in c0)]
-        xs.append((xs[0] + xs[1]) / 2)
-        ys.append((ys[0] + ys[1]) / 2)
-        tx, ty = [0, cw / 2, cw], [0, ch / 2, ch]
-        # other items' edges
-        for o in E.items(self.scene):
-            if o not in self.sel and E.lib.obs_sceneitem_visible(o):
-                oc = E.item_corners(o)
-                tx += [min(p[0] for p in oc), max(p[0] for p in oc)]
-                ty += [min(p[1] for p in oc), max(p[1] for p in oc)]
-            E.lib.obs_sceneitem_release(o)
-        best_x = min(((t - (x + dx), t) for x in xs for t in tx), key=lambda a: abs(a[0]))
-        best_y = min(((t - (y + dy), t) for y in ys for t in ty), key=lambda a: abs(a[0]))
-        if abs(best_x[0]) <= tol:
-            dx += best_x[0]
-            self._guides.append((best_x[1], 0, best_x[1], ch))
-        if abs(best_y[0]) <= tol:
-            dy += best_y[0]
-            self._guides.append((0, best_y[1], cw, best_y[1]))
-        return dx, dy
+    def _other_boxes(self) -> list[tuple[float, float, float, float]]:
+        """Boxes of the visible sources not being dragged, read once when the drag starts."""
+        its = self._items_top_first()
+        boxes = [_bounds(self.E.item_corners(o)) for o in its if o not in self.sel and self.E.lib.obs_sceneitem_visible(o)]
+        self.E.release_items(its)
+        return boxes
 
+    def _snap_move(self, d, dx, dy):
+        left, top, right, bottom = d["box"]          # where the drag started, never where the item is now
+        box = (left + dx, top + dy, right + dx, bottom + dy)
+        ox, oy = snap_offset(box, self._canvas, d["others"], self._screen_len(SNAP_PX))
+        return dx + ox, dy + oy
     def _resize(self, d, p, e) -> None:
         E = self.E
         hx, hy = d["h"]
@@ -389,16 +405,29 @@ class Preview(QWidget):
         ex, ey = (ex_v[0] / w, ex_v[1] / w), (ey_v[0] / h, ey_v[1] / h)
         ax, ay = 1 - hx, 1 - hy                      # anchor in unit coords
         A = (c[0][0] + ex_v[0] * ax + ey_v[0] * ay, c[0][1] + ex_v[1] * ax + ey_v[1] * ay)
+        if d["alt"]:
+            self._crop(d, p, hx, hy, ex, ey, w, h)
+            return
+        p = (p[0] + d["grab"][0], p[1] + d["grab"][1])      # where the dragged handle is now
+        snapped = [False, False]
+        if self.snap and not (e.modifiers() & Qt.ControlModifier) and x0["rot"] % 90 == 0:
+            # only the edges being dragged snap: give snap_offset a box with no width at the handle
+            other = (A[0] + ex_v[0] * (hx - ax), A[1] + ey_v[1] * (hy - ay))
+            box = (min(p[0], A[0]) if hx == 0.5 else p[0], min(p[1], A[1]) if hy == 0.5 else p[1],
+                   max(p[0], other[0]) if hx == 0.5 else p[0], max(p[1], other[1]) if hy == 0.5 else p[1])
+            ox, oy = snap_offset(box, self._canvas, d["others"], self._screen_len(SNAP_PX))
+            ox, oy = (0.0 if hx == 0.5 else ox), (0.0 if hy == 0.5 else oy)
+            p, snapped = (p[0] + ox, p[1] + oy), [bool(ox), bool(oy)]
         dvec = (p[0] - A[0], p[1] - A[1])
         lx, ly = dvec[0] * ex[0] + dvec[1] * ex[1], dvec[0] * ey[0] + dvec[1] * ey[1]
         nw = w if hx == 0.5 else (lx if hx == 1 else -lx)
         nh = h if hy == 0.5 else (ly if hy == 1 else -ly)
         corner = hx != 0.5 and hy != 0.5
-        if d["alt"] and hx != 9:
-            self._crop(d, p, hx, hy, ex, ey, w, h)
-            return
         if corner and not (e.modifiers() & Qt.ShiftModifier):
-            s = max(nw / w, nh / h)
+            # keep the shape; the side that snapped decides the size, so it stays on the edge
+            turned = x0["rot"] % 180 == 90
+            sx_, sy_ = snapped[::-1] if turned else snapped
+            s = nw / w if sx_ else nh / h if sy_ else max(nw / w, nh / h)
             nw, nh = w * s, h * s
         nw, nh = max(nw, 4.0), max(nh, 4.0)
         if x0["btype"] != O.BOUNDS_NONE:
