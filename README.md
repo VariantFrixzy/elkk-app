@@ -57,7 +57,7 @@ py -m venv .venv
 
 ```powershell
 .venv\Scripts\python tools\make_icon.py
-powershell -File tools\build.ps1 -Version 1.2.3
+powershell -File tools\build.ps1 -Version 1.2.4
 ```
 
 This runs PyInstaller (onedir), copies `runtime\` and libobs' helper programs next to `Elkk.exe`, makes the portable zip and then runs Inno Setup 6 on `installer\elkk.iss` to produce `dist\Elkk-Studio-Setup.exe`.

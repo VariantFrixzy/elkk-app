@@ -76,4 +76,5 @@ def installed() -> bool:
 
 def run_installer(path: Path) -> None:
     """Start it and return; the caller then quits the app so its files can be replaced."""
-    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"], close_fds=True)
+    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1",
+                      f"/LOG={path.with_suffix('.log')}"], close_fds=True)     # says why, if an update does not apply

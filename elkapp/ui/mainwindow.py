@@ -831,8 +831,25 @@ class MainWindow(QMainWindow):
         self.update_btn.setToolTip(f"Update to {self._update['version']}")
         self.update_btn.show()
 
-    def _busy_outputs(self) -> bool:
-        return bool(self.core.recording or self.core.streaming or self.core.replay_on)
+    def _running(self) -> list[str]:
+        """What an update has to stop first."""
+        c = self.core
+        return [name for name, on in (("the stream", c.streaming), ("the recording", c.recording or self.clips.recording),
+                                      ("instant replay", c.replay_on)) if on]
+
+    def _stop_outputs(self) -> bool:
+        """Stop everything and wait for the files to be finished. False = something would not stop."""
+        c = self.core
+        c.stop_stream()
+        c.stop_record()
+        if self.clips.recording:
+            self.clips.stop_record()
+        if c.replay_on:
+            self.clips.stop_replay()        # the saved on/off setting stays, so it starts again after the update
+        end = time.monotonic() + 10
+        while self._running() and time.monotonic() < end:
+            time.sleep(0.05)
+        return not self._running()
 
     def _offer_update(self) -> None:
         info = self._update
@@ -843,11 +860,10 @@ class MainWindow(QMainWindow):
             if QMessageBox.question(self, title, "This copy was not installed with the installer. Open the download page?") == QMessageBox.Yes:
                 webbrowser.open(update.PAGE)
             return
-        if self._busy_outputs():
-            QMessageBox.information(self, title, "Stop streaming, recording and instant replay first, then update.")
-            return
+        warned = self._running()
+        stops = f"\n\nThis stops {' and '.join(warned)}. Replay footage you have not saved is lost." if warned else ""
         if QMessageBox.question(self, title, f"Download and install {APP_NAME} {info['version']} ({info['size'] / 1e6:.0f} MB)? "
-                                "The app closes and opens again.") != QMessageBox.Yes:
+                                f"The app closes and opens again.{stops}") != QMessageBox.Yes:
             return
         cancel = threading.Event()
         box = QProgressDialog("Downloading the update...", "Cancel", 0, 100, self)
@@ -880,11 +896,15 @@ class MainWindow(QMainWindow):
                 return
             if isinstance(got, Exception):
                 QMessageBox.warning(self, title, f"The update did not download: {got}")
-            elif self._busy_outputs():
-                QMessageBox.information(self, title, "Stop streaming, recording and instant replay first, then update again.")
-            else:
-                update.run_installer(got)
-                self.quit()
+                return
+            started = [n for n in self._running() if n not in warned]      # turned on while downloading
+            if started and QMessageBox.question(self, title, f"Stop {' and '.join(started)} and install now?") != QMessageBox.Yes:
+                return
+            if not self._stop_outputs():
+                QMessageBox.warning(self, title, f"Could not stop {' and '.join(self._running())}. Stop it, then update again.")
+                return
+            update.run_installer(got)
+            self.quit()
 
         self._fetched.connect(finish)
         box.show()
