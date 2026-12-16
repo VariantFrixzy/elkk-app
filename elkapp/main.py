@@ -69,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         log.exception("start failed")
         QMessageBox.critical(None, "Elkk App", f"The video engine failed to start:\n\n{e}")
         return 1
+    core.engine.fast_exit = True
     clips = Clips(core)
     win = MainWindow(core, clips)
     if core.store["ui"].get("below_normal", False):
@@ -77,10 +78,20 @@ def main(argv: list[str] | None = None) -> int:
         win.show()
     else:
         win.hide()
+    if "--autoquit" in argv:        # test hook: exit cleanly after N seconds
+        i = argv.index("--autoquit")
+        QTimer.singleShot(int(float(argv[i + 1]) * 1000), win.quit)
     if clips.s.get("replay"):
         QTimer.singleShot(1500, lambda: win.do_action("replay") if not clips.replay_on else None)
     rc = app.exec()
     log.info("exit %s", rc)
+    logging.shutdown()
+    # State is saved and all outputs are stopped. ExitProcess would run DLL detach code while libobs capture threads are
+    # still alive (rare access violation), so end the process directly.
+    k = C.windll.kernel32
+    k.GetCurrentProcess.restype = C.c_void_p
+    k.TerminateProcess.argtypes = [C.c_void_p, C.c_uint]
+    k.TerminateProcess(k.GetCurrentProcess(), rc & 0xFFFFFFFF)
     return rc
 
 

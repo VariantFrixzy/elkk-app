@@ -77,6 +77,7 @@ class Engine:
         self.transition = None         # private transition source ptr (main output)
         self.transition_id = "fade_transition"
         self.transition_ms = 300
+        self.fast_exit = False         # set by the app: skip source teardown at exit (see shutdown)
 
     # -------------------------------------------------------------------- lifecycle
     def start(self, video: VideoCfg | None = None, audio: AudioCfg | None = None) -> None:
@@ -155,6 +156,12 @@ class Engine:
             return
         L = self.lib
         L.obs_set_output_source(0, None)
+        if self.fast_exit:
+            # The app is about to exit: outputs are already stopped and the collection is saved. Tearing every source
+            # down just before the process ends races with libobs' capture threads (rare access violation), so let
+            # the OS reclaim the memory instead.
+            self.started = False
+            return
         if self.transition:
             L.obs_source_release(self.transition)
             self.transition = None

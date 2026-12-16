@@ -35,7 +35,7 @@ from .settingsui import SettingsDialog
 from .theme import ACCENT
 
 log = logging.getLogger("elkk")
-SOURCE_URL = "https://github.com/ElkkApp/elkk-app"
+SOURCE_URL = "https://elkktweaks.com/downloads/elkk-app/Elkk-App-1.0.0-source.zip"
 OBS_URL = "https://obsproject.com"
 APP_NAME = "Elkk App"
 
@@ -1228,20 +1228,31 @@ class MainWindow(QMainWindow):
             return
         ui["geometry"] = bytes(self.saveGeometry()).hex()
         ui["layout"] = bytes(self.saveState()).hex()
+        log.info("close: self.timer.stop()")
         self.timer.stop()
         self.slow.stop()
+        log.info("close: self.hk.stop()")
         self.hk.stop()
+        log.info("close: self.hotbar.close()")
         self.hotbar.close()
+        log.info("close: self.toast.close()")
         self.toast.close()
+        log.info("close: self.edit_prev.destroy_display()")
         self.edit_prev.destroy_display()
+        log.info("close: self.prog_prev.destroy_display()")
         self.prog_prev.destroy_display()
+        log.info("close: self.edit_prev.set_scene(None)")
         self.edit_prev.set_scene(None)
+        log.info("close: self.mixer.refresh([])")
         self.mixer.refresh([])
         for p in self.items.values():
             self.E.lib.obs_sceneitem_release(p)
         self.items.clear()
+        log.info("close: self.clips.shutdown()")
         self.clips.shutdown()
+        log.info("close: self.core.shutdown()")
         self.core.shutdown()
+        log.info("close: self.tray.hide()")
         self.tray.hide()
         e.accept()
         QApplication.quit()

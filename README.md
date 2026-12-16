@@ -80,6 +80,6 @@ OBS Studio's own front-end is C++ and Qt. Elkk App uses Qt as well (through PySi
 
 ## License and source
 
-Elkk App is free software, licensed under the **GNU General Public License, version 2 or (at your option) any later version**; see `LICENSE`. It uses libobs from OBS Studio (GPL-2.0-or-later). The source code of the bundled libobs is OBS Studio 33.0.3: <https://github.com/obsproject/obs-studio> (tag `33.0.3`). The source of Elkk App is this repository. See `THIRD_PARTY.md` for the other components and their licenses.
+Elkk App is free software, licensed under the **GNU General Public License, version 2 or (at your option) any later version**; see `LICENSE`. It uses libobs from OBS Studio (GPL-2.0-or-later). The source code of the bundled libobs is OBS Studio 33.0.3: <https://github.com/obsproject/obs-studio> (tag `33.0.3`). The source of Elkk App is this repository; every release also has a source zip next to its installer (for 1.0.0: <https://elkktweaks.com/downloads/elkk-app/Elkk-App-1.0.0-source.zip>). See `THIRD_PARTY.md` for the other components and their licenses.
 
 OBS and OBS Studio are the work of the OBS Project and its contributors. Please consider supporting them: <https://obsproject.com/contribute>.
