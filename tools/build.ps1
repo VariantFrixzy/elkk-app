@@ -1,0 +1,35 @@
+# Builds dist\Elkk (PyInstaller onedir + libobs runtime), the portable zip and Elkk-App-Setup.exe.
+# Needs: .venv with PySide6 + pyinstaller (see README), runtime\ (python tools\make_runtime.py), Inno Setup 6.
+param([string]$Version = "1.0.0")
+$ErrorActionPreference = "Stop"
+$root = Split-Path $PSScriptRoot
+Set-Location $root
+$py = Join-Path $root ".venv\Scripts\python.exe"
+
+if (-not (Test-Path "runtime\bin\obs.dll")) { & $py tools\make_runtime.py }
+if (-not (Test-Path "assets\elkk.ico")) { & $py tools\make_icon.py }
+
+Remove-Item build, dist -Recurse -Force -ErrorAction SilentlyContinue
+& $py -m PyInstaller --noconfirm --clean --onedir --windowed --name Elkk --icon assets\elkk.ico `
+    --exclude-module tkinter --exclude-module pytest --exclude-module unittest `
+    --exclude-module PySide6.QtWebEngineCore --exclude-module PySide6.QtQuick --exclude-module PySide6.Qt3DCore `
+    launcher.py
+if ($LASTEXITCODE) { throw "PyInstaller failed" }
+
+$app = Join-Path $root "dist\Elkk"
+Copy-Item runtime (Join-Path $app "runtime") -Recurse
+# libobs looks for these helper programs next to the host executable (Elkk.exe)
+foreach ($h in "obs-ffmpeg-mux.exe", "obs-nvenc-test.exe", "obs-amf-test.exe", "obs-qsv-test.exe") {
+    Copy-Item (Join-Path $root "runtime\bin\$h") $app -ErrorAction SilentlyContinue
+}
+Copy-Item LICENSE, README.md, THIRD_PARTY.md $app
+Copy-Item assets\elkk.ico $app
+
+$zip = Join-Path $root "dist\Elkk-App-$Version-portable.zip"
+Remove-Item $zip -ErrorAction SilentlyContinue
+Compress-Archive -Path $app -DestinationPath $zip -CompressionLevel Optimal
+
+$iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
+& $iscc "/DAppVersion=$Version" installer\elkk.iss
+if ($LASTEXITCODE) { throw "Inno Setup failed" }
+Get-ChildItem dist | Where-Object { -not $_.PSIsContainer } | Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }

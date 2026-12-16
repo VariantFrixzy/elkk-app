@@ -9,6 +9,7 @@ import ctypes as C
 import json
 import logging
 import os
+import shutil
 import sys
 import threading
 from dataclasses import dataclass
@@ -99,14 +100,32 @@ class Engine:
             d = f"{base}/plugins/{m}"
             if not (self.rt / "plugins" / m).exists():
                 continue
-            rc = L.obs_open_module(C.byref(h), O.b(f"{d}/{m}"), O.b(f"{d}/data"))
+            rc = L.obs_open_module(C.byref(h), O.b(f"{d}/{m}"), O.b(f"{d}/data/"))
             self.modules[m] = rc == 0 and bool(L.obs_init_module(h))
             if not self.modules[m]:
                 log.info("module %s not available", m)
+        self._install_hooks()
         L.obs_post_load_modules()
         self.transition = L.obs_source_create_private(b"fade_transition", b"Elkk transition", None)
         L.obs_set_output_source(0, self.transition)
         self._size_transition()
+
+    def _install_hooks(self) -> None:
+        """Game Capture injects graphics-hook*.dll from %ProgramData%\\obs-studio-hook (the shared location every
+        OBS-based app uses). libobs' own copy step does not find our data folder, so copy them if missing or different."""
+        src = self.rt / "plugins" / "win-capture" / "data"
+        dst = Path(os.environ.get("PROGRAMDATA", "C:/ProgramData")) / "obs-studio-hook"
+        try:
+            dst.mkdir(parents=True, exist_ok=True)
+            for name in ("graphics-hook32.dll", "graphics-hook64.dll", "obs-vulkan32.json", "obs-vulkan64.json"):
+                s, d = src / name, dst / name
+                if s.exists() and (not d.exists() or d.stat().st_size != s.stat().st_size):
+                    try:
+                        shutil.copy2(s, d)
+                    except OSError as e:      # in use by a running game: fine, try again next start
+                        log.info("hook file %s not updated: %s", name, e)
+        except OSError as e:
+            log.info("game-capture hook folder unavailable: %s", e)
 
     def reset_video(self) -> int:
         v = self.video

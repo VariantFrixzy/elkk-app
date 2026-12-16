@@ -37,6 +37,10 @@ def main(argv: list[str] | None = None) -> int:
     argv = list(sys.argv if argv is None else argv)
     _log_setup()
     log = logging.getLogger("elkk")
+    if "--selftest" in argv:
+        from . import selftest
+        i = argv.index("--selftest")
+        return selftest.run(Path(argv[i + 1] if len(argv) > i + 1 else "selftest-out").resolve())
     from PySide6.QtCore import Qt, QTimer
     from PySide6.QtWidgets import QApplication, QMessageBox
 
