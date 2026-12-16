@@ -15,7 +15,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
-from PySide6.QtWidgets import (QAbstractButton, QApplication, QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
+from PySide6.QtWidgets import (QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
                                QSpinBox, QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
@@ -39,6 +39,7 @@ from .preview import Preview
 from .props import PropertiesDialog
 from .settingsui import SettingsDialog
 from .sounds import sounds
+from .uisounds import UiSounds
 from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refresh_icons, restyle, set_icon
 
 log = logging.getLogger("elkk")
@@ -193,6 +194,7 @@ class MainWindow(QMainWindow):
         self._tray()
 
         self.dialog_fx = DialogFx(self._style_window)
+        self.ui_sounds = UiSounds()
         app = QApplication.instance()
         app.installEventFilter(self)
         self._look_timer = QTimer(self)
@@ -901,7 +903,11 @@ class MainWindow(QMainWindow):
 
     def apply_look(self) -> None:
         app = QApplication.instance()
-        looks.apply(app)
+        app.removeEventFilter(self)     # restyling sends tens of thousands of events that are nothing to us
+        try:
+            looks.apply(app)
+        finally:
+            app.installEventFilter(self)
         self._skin = look.skin_now()
         c = look.colors()
         slim = bool(look["slim_side"])
@@ -954,16 +960,9 @@ class MainWindow(QMainWindow):
         self.clips_panel.perf.setCheckedQuiet(on)
 
     def eventFilter(self, obj, e) -> bool:
-        t = e.type()            # sees every event in the app: keep the common path short
-        if t == QEvent.Show:
+        if e.type() == QEvent.Show:         # sees every event in the app: keep the common path short
             self.dialog_fx.eventFilter(obj, e)
-        elif t == QEvent.MouseButtonRelease and isinstance(obj, QAbstractButton):
-            if isinstance(obj, Switch):
-                sounds.play("off" if obj.isChecked() else "on")     # state flips right after this
-            else:
-                sounds.play("click")
-        elif t == QEvent.Enter and isinstance(obj, QPushButton):
-            sounds.play("hover")
+        self.ui_sounds.event(obj, e)
         return False
 
     # ================================================================ refresh helpers

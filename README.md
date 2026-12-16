@@ -16,12 +16,12 @@ Elkk Studio is not affiliated with or endorsed by the OBS Project.
 | Filters | Colour correction, chroma key, colour key, crop/pad, scroll, sharpen, LUT, noise suppression, gain, compressor, noise gate, limiter and more (every filter libobs offers) |
 | Audio | Mixer with meters, faders, mute, monitoring, advanced audio properties (balance, sync offset, tracks) |
 | Output | Twitch, YouTube, Kick, TikTok and custom RTMP, SRT, recording to MKV/MP4/MOV, replay buffer, virtual camera; NVENC (H.264/HEVC/AV1), Intel QSV, x264 |
-| Settings | Separate Recording and Streaming output (simple and advanced), audio, video, global hotkeys, profiles, scene collections (import/export), stream key stored encrypted with Windows DPAPI |
+| Settings | Separate Recording and Streaming output (simple and advanced), audio, video, global hotkeys, profiles, scene collections (import/export), stream key stored encrypted with Windows DPAPI; Connect Twitch / Connect YouTube sign in and fill in the key for you |
 | Import | Settings and scenes from OBS Studio and Streamlabs; looks and sounds from ELKK Tweaks (installed or a shared .zip) |
 | Stats | CPU, memory, disk space, FPS, render time, missed and dropped frames, bitrate |
 | Clipper | Instant replay (always recording the last 10-120 seconds), one-key clip save, game auto-detection and per-game folders, clip recording, screenshots, mic gate/denoise, hotbar overlay, toast notifications, clip library with thumbnails, trim/GIF/WebM/TikTok/MP3 export, and a clip editor (cuts, speed, colour, titles, fades, aspect ratio, render) |
 | Updates | The app tells you when a new version is out and installs it from GitHub when you say so (checksum verified). Help, Check for updates. |
-| Privacy | No telemetry, no accounts, no network access except what you start (streaming, the optional FFmpeg download for export tools) and a once-a-day version check on GitHub, which you can turn off in Settings. |
+| Privacy | No telemetry, no accounts, no network access except what you start (streaming, the Twitch or YouTube sign-in, the optional FFmpeg download for export tools) and a once-a-day version check on GitHub, which you can turn off in Settings. |
 
 ### Known gaps
 
@@ -57,7 +57,7 @@ py -m venv .venv
 
 ```powershell
 .venv\Scripts\python tools\make_icon.py
-powershell -File tools\build.ps1 -Version 1.2.0
+powershell -File tools\build.ps1 -Version 1.2.1
 ```
 
 This runs PyInstaller (onedir), copies `runtime\` and libobs' helper programs next to `Elkk.exe`, makes the portable zip and then runs Inno Setup 6 on `installer\elkk.iss` to produce `dist\Elkk-Studio-Setup.exe`.

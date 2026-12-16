@@ -5,3 +5,6 @@ dist/
 __pycache__/
 *.pyc
 *.spec.bak
+
+# Google sign-in client: bundled into the installer by build.ps1, never committed
+elkapp/google_client.json

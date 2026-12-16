@@ -343,7 +343,7 @@ QScrollBar::handle:hover {{ background: {c['line2']}; }}
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ width: 0; height: 0; background: none; }}
 QSlider::groove:horizontal {{ height: {S(5)}px; background: {c['panel3']}; border-radius: {S(2)}px; }}
 QSlider::sub-page:horizontal {{ background: {c['accent']}; border-radius: {S(2)}px; }}
-QSlider::handle:horizontal {{ background: {c['accent']}; border: 3px solid {c['panel']}; width: {S(10)}px; margin: -{S(6)}px 0; border-radius: {S(8)}px; }}
+QSlider::handle:horizontal {{ background: {c['accent']}; border: 3px solid {c['panel']}; width: {S(10)}px; margin: -{S(6)}px 0; border-radius: {(S(10) + 6) // 2}px; }}
 QCheckBox {{ spacing: {S(8)}px; }}
 QCheckBox::indicator, QRadioButton::indicator {{ width: {S(15)}px; height: {S(15)}px; border: 1px solid {c['line2']}; border-radius: 5px; background: {c['panel2']}; }}
 QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background: {c['accent']}; border-color: {c['accent']}; }}
@@ -385,5 +385,6 @@ def apply(app: QApplication) -> None:
     f.setHintingPreference(QFont.PreferNoHinting)
     app.setFont(f)
     sheet = qss()
-    if app.styleSheet() != sheet:           # restyling every widget takes most of a second: only when it changed
+    if app.styleSheet() != sheet:           # restyling every widget is the slow part: only when it changed
+        app.setStyleSheet("")               # swapping one sheet for another takes Qt several times as long
         app.setStyleSheet(sheet)

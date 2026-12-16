@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import threading
 import webbrowser
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from PySide6.QtCore import QTimer, Signal, Qt
 from PySide6.QtWidgets import (QApplication, QCheckBox,QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QPushButton, QSpinBox, QStackedWidget, QTabWidget, QVBoxLayout, QWidget)
 
+from .. import connect
 from .. import outputs as OUT
 from ..core import SCALE, SPEAKERS, Core
 from .clipsui import HotkeyEdit
@@ -47,6 +49,8 @@ def services(core: Core) -> list[str]:
 
 class SettingsDialog(QDialog):
     applied = Signal(bool, bool, bool)      # output, video, audio settings changed
+    tw_code = Signal(object)                # Twitch sign-in: the code to approve, then the result (from its thread)
+    tw_done = Signal(object)
 
     def __init__(self, core: Core, parent=None) -> None:
         super().__init__(parent)
@@ -139,6 +143,22 @@ class SettingsDialog(QDialog):
         row = QHBoxLayout()
         row.addWidget(self.s_key, 1)
         row.addWidget(show)
+        self.tw_btn = QPushButton("Connect Twitch")
+        self.tw_btn.clicked.connect(self._connect_twitch)
+        self.yt_btn = QPushButton("Connect YouTube")
+        self.yt_btn.clicked.connect(self._connect_youtube)
+        self._google = connect.google_client()
+        self.tw_state = QLabel("Sign in and the stream key is filled in for you.")
+        self.tw_state.setWordWrap(True)
+        self._tw_cancel: threading.Event | None = None
+        self.tw_code.connect(self._twitch_code)
+        self.tw_done.connect(self._twitch_done)
+        tw = QHBoxLayout()
+        tw.addWidget(self.tw_btn)
+        tw.addWidget(self.yt_btn)
+        self.yt_btn.setVisible(bool(self._google))
+        tw.addWidget(self.tw_state, 1)
+        f.addRow("Auto connect", tw)
         f.addRow("Service", self.s_service)
         f.addRow("Server", self.s_server)
         f.addRow("Stream key", row)
@@ -170,6 +190,68 @@ class SettingsDialog(QDialog):
         note.setStyleSheet("color:#8a9690;")
         f.addRow(note)
         return w
+
+    def _connect_twitch(self) -> None:
+        self._connect(self.tw_btn, "Twitch", connect.twitch_start, connect.twitch_finish)
+
+    def _connect_youtube(self) -> None:
+        client = self._google
+        self._connect(self.yt_btn, "YouTube", lambda: connect.youtube_start(client),
+                      lambda start, cancel: connect.youtube_finish(start, client, cancel))
+
+    def _connect(self, btn: QPushButton, service: str, begin, finish) -> None:
+        if self._tw_cancel:                     # the button reads "Cancel" while we wait
+            self._twitch_done(None)
+            return
+        cancel = self._tw_cancel = threading.Event()
+        btn.setText("Cancel")
+        (self.yt_btn if btn is self.tw_btn else self.tw_btn).setEnabled(False)
+        self.tw_state.setText(f"Contacting {service}...")
+
+        def work() -> None:
+            try:
+                start = begin()
+                self.tw_code.emit(start)
+                got = finish(start, cancel)     # also closes YouTube's answer page if cancelled meanwhile
+                if got is not None:
+                    got = (service, *got)
+            except (OSError, ValueError, KeyError) as e:
+                got = e
+            if not cancel.is_set():
+                self.tw_done.emit(got)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _twitch_code(self, start: dict) -> None:
+        if not self._tw_cancel:
+            return
+        code = start.get("user_code")
+        self.tw_state.setText("Approve Elkk Studio in your browser." + (f" Code: {code}" if code else ""))
+        webbrowser.open(start["verification_uri"])
+
+    def _twitch_done(self, got) -> None:
+        if self._tw_cancel:
+            self._tw_cancel.set()
+            self._tw_cancel = None
+        self.tw_btn.setText("Connect Twitch")
+        self.yt_btn.setText("Connect YouTube")
+        self.tw_btn.setEnabled(True)
+        self.yt_btn.setEnabled(True)
+        if got is None:
+            self.tw_state.setText("Cancelled.")
+        elif isinstance(got, Exception):
+            self.tw_state.setText(f"Could not connect: {got}")
+        else:
+            service, name, key, *server = got     # YouTube also says where to send; Twitch picks by itself
+            self.s_service.setCurrentText("Twitch" if service == "Twitch" else "YouTube - RTMPS")
+            self.s_server.setText(server[0] if server else "auto")
+            self.s_key.setText(key)
+            self.apply()
+            self.tw_state.setText(f"Connected as {name}. Ready to go live.")
+
+    def done(self, result: int) -> None:
+        if self._tw_cancel:
+            self._tw_cancel.set()
+        super().done(result)
 
     def _paste_tiktok(self) -> None:
         kind, value = sort_paste(QApplication.clipboard().text())
