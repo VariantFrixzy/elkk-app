@@ -82,3 +82,11 @@ def test_editor_build_makes_filter_graph(tmp_path):
     assert abs(dur - 3.0) < 0.2                      # 6 s at 2x
     assert size[0] < size[1]                         # portrait
     assert any("drawtext" in x or "atempo" in x for x in filt)
+
+
+def test_tiktok_paste_sorting():
+    from elkapp.ui.settingsui import sort_paste
+    assert sort_paste(' rtmp://push.tiktokcdn.com/game/ ') == ('server', 'rtmp://push.tiktokcdn.com/game/')
+    assert sort_paste('stream-123456?expire=1&sign=ab') == ('key', 'stream-123456?expire=1&sign=ab')
+    assert sort_paste('https://tiktok.com/live') == ('', '')
+    assert sort_paste('two words here') == ('', '')

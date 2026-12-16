@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 import json
+import webbrowser
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QApplication, QCheckBox,QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel,
                                QLineEdit, QListWidget, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import outputs as OUT
@@ -16,6 +17,23 @@ RESOLUTIONS = ["3840x2160", "2560x1440", "1920x1080", "1600x900", "1280x720", "8
 HK_LABELS = {"stream": "Start / stop streaming", "record": "Start / stop recording", "replay_toggle": "Start / stop replay buffer",
              "replay_save": "Save replay buffer", "vcam": "Start / stop virtual camera", "studio_transition": "Studio Mode: transition",
              "mute_mic": "Mute / unmute Mic/Aux"}
+
+
+TIKTOK = "TikTok"
+TIKTOK_URL = "https://livecenter.tiktok.com/producer"
+
+
+def sort_paste(text: str) -> tuple[str, str]:
+    """Clipboard text -> ("server" | "key" | "", value)."""
+    t = (text or "").strip()
+    if not t or any(c.isspace() for c in t):
+        return "", ""
+    low = t.lower()
+    if low.startswith(("rtmp://", "rtmps://", "srt://")):
+        return "server", t
+    if low.startswith(("http://", "https://")) or len(t) < 8:
+        return "", ""
+    return "key", t
 
 
 def services(core: Core) -> list[str]:
@@ -82,8 +100,12 @@ class SettingsDialog(QDialog):
         s = self.st["stream"]
         self.s_service = QComboBox()
         self.s_service.addItem("Custom...")
-        self.s_service.addItems(services(self.core))
-        self.s_service.setCurrentText(s["service"] if s["service"] not in ("Custom", "") else "Custom...")
+        self.s_service.addItem(TIKTOK)
+        self.s_service.addItems([n for n in services(self.core) if n != TIKTOK])
+        saved = s["service"] if s["service"] not in ("Custom", "") else "Custom..."
+        if saved == "Custom..." and "tiktok" in s.get("server", "").lower():
+            saved = TIKTOK
+        self.s_service.setCurrentText(saved)
         self.s_server = QLineEdit(s.get("server", ""))
         self.s_server.setPlaceholderText("rtmp://..., rtmps://..., srt://host:port or 'auto' for a service")
         self.s_key = QLineEdit(self.st.stream_key())
@@ -97,12 +119,45 @@ class SettingsDialog(QDialog):
         f.addRow("Service", self.s_service)
         f.addRow("Server", self.s_server)
         f.addRow("Stream key", row)
+        # TikTok has no public API for stream keys: the user copies both values from TikTok, we paste them into place.
+        tt = QWidget()
+        tl = QVBoxLayout(tt)
+        tl.setContentsMargins(0, 0, 0, 0)
+        help_ = QLabel("1. Open TikTok LIVE Producer, sign in and click Go LIVE.\n"
+                       "2. Copy the Server URL, then click Paste. Copy the Stream Key, then click Paste again.\n"
+                       "TikTok only shows these to accounts allowed to stream from a PC. The key usually changes every LIVE.")
+        help_.setWordWrap(True)
+        tl.addWidget(help_)
+        br = QHBoxLayout()
+        open_ = QPushButton("Open TikTok LIVE Producer")
+        open_.clicked.connect(lambda: webbrowser.open(TIKTOK_URL))
+        paste = QPushButton("Paste from clipboard")
+        self.s_pasted = QLabel()
+        paste.clicked.connect(self._paste_tiktok)
+        br.addWidget(open_)
+        br.addWidget(paste)
+        br.addWidget(self.s_pasted, 1)
+        tl.addLayout(br)
+        f.addRow(tt)
+        tt.setVisible(self.s_service.currentText() == TIKTOK)
+        self.s_service.currentTextChanged.connect(lambda t: tt.setVisible(t == TIKTOK))
         note = QLabel("Your stream key is encrypted with Windows (DPAPI) for your account and never leaves this PC except to your streaming service. "
-                      "Kick, TikTok and other sites: choose Custom and paste the server URL and key they show you. SRT works too (srt://...).")
+                      "Kick and other sites:choose Custom and paste the server URL and key they show you. SRT works too (srt://...).")
         note.setWordWrap(True)
         note.setStyleSheet("color:#8a9690;")
         f.addRow(note)
         return w
+
+    def _paste_tiktok(self) -> None:
+        kind, value = sort_paste(QApplication.clipboard().text())
+        if kind == "server":
+            self.s_server.setText(value)
+            self.s_pasted.setText("Server URL pasted.")
+        elif kind == "key":
+            self.s_key.setText(value)
+            self.s_pasted.setText("Stream key pasted.")
+        else:
+            self.s_pasted.setText("Copy the Server URL or Stream Key first.")
 
     def _output(self) -> QWidget:
         w, f = QWidget(), QFormLayout()
@@ -265,7 +320,7 @@ class SettingsDialog(QDialog):
                   autostart=self.g_start.isChecked(), low_priority=self.x_prio.currentIndex() == 1)
         st.clips["replay"] = self.g_replay.isChecked()
         svc = self.s_service.currentText()
-        st["stream"].update(service="Custom" if svc.startswith("Custom") else svc, server=self.s_server.text().strip())
+        st["stream"].update(service="Custom" if svc.startswith("Custom") or svc == TIKTOK else svc,server=self.s_server.text().strip())
         st.set_stream_key(self.s_key.text().strip())
         o = st["output"]
         o.update(mode="simple" if self.o_mode.currentIndex() == 0 else "advanced", stream_bitrate=self.o_vb.value(),
