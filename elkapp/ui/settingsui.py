@@ -113,13 +113,13 @@ class SettingsDialog(QDialog):
         self.g_start.setChecked(bool(ui.get("autostart", False)))
         self.g_replay = QCheckBox("Turn instant replay on when Elkk Studio starts")
         self.g_replay.setChecked(bool(self.st.clips.get("replay")))
-        self.g_update = QCheckBox("Check for new versions automatically")
+        self.g_update = QCheckBox("Check for new versions automatically (installs one when the app starts)")
         self.g_update.setChecked(bool(ui.get("check_updates", True)))
         for x in (self.g_confirm, self.g_snap, self.g_tray, self.g_start, self.g_replay, self.g_update):
             f.addRow(x)
         lab = QLabel("Elkk Studio sends no telemetry and makes no network connections except the ones you start "
                      "(streaming, the services list refresh, the optional export-tools download) and, if the box above is on, "
-                     "a once-a-day check on GitHub for a new version.")
+                     "a check on GitHub for a new version at start and once a day. A new one found at start is installed.")
         lab.setWordWrap(True)
         f.addRow(lab)
         return w

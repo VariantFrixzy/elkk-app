@@ -267,6 +267,7 @@ class MainWindow(QMainWindow):
         self.update_btn = button("Update", "save", "primary", self._offer_update)
         self.update_btn.hide()
         v.addWidget(self.update_btn)
+        self._first_check = True
         self._checked.connect(self._update_checked)
         self.tweaks_btn = button("Get ELKK Tweaks", "save", "nav", self.get_tweaks, "Get ELKK Tweaks")
         v.addWidget(self.tweaks_btn)
@@ -776,7 +777,7 @@ class MainWindow(QMainWindow):
         auto = QHBoxLayout()
         self.update_auto = Switch(bool(self.core.store["ui"].get("check_updates", True)), self._set_auto_update)
         auto.addWidget(self.update_auto)
-        auto.addWidget(label("Check for new versions automatically"))
+        auto.addWidget(label("Check for new versions automatically (installs one when the app starts)"))
         auto.addStretch()
         card.body.addLayout(auto)
         outer.addWidget(card)
@@ -798,6 +799,18 @@ class MainWindow(QMainWindow):
             self._checked.emit(found, manual)
         threading.Thread(target=work, daemon=True).start()
 
+    def _force_update(self, found: dict) -> bool:
+        """Install a new version as the app loads, without asking. Once per version, so a failed install cannot loop."""
+        first, self._first_check = self._first_check, False
+        ui = self.core.store["ui"]
+        if not first or ui.get("forced_update") == found["version"] or not update.installed():
+            return False
+        ui["forced_update"] = found["version"]
+        self.core.store.save()
+        self.notify(f"Updating to {APP_NAME} {found['version']}...")
+        self._install_update(found, ["instant replay"])     # a stream or recording is still asked about
+        return True
+
     def _update_checked(self, found, manual: bool) -> None:
         if isinstance(found, Exception):
             self.update_state.setText("Could not check for updates. Is the internet connected?")
@@ -818,10 +831,12 @@ class MainWindow(QMainWindow):
             self._label_update()
             if manual:
                 self._offer_update()
-            elif new:
+            elif not self._force_update(found) and new:
                 self.notify(f"{APP_NAME} {found['version']} is ready. Click Update to get it.")
-        elif manual:
-            QMessageBox.information(self, "Updates", f"You have the newest version ({__version__}).")
+        else:
+            self._first_check = False
+            if manual:
+                QMessageBox.information(self, "Updates", f"You have the newest version ({__version__}).")
 
     def _label_update(self) -> None:
         if not self._update:
@@ -865,6 +880,11 @@ class MainWindow(QMainWindow):
         if QMessageBox.question(self, title, f"Download and install {APP_NAME} {info['version']} ({info['size'] / 1e6:.0f} MB)? "
                                 f"The app closes and opens again.{stops}") != QMessageBox.Yes:
             return
+        self._install_update(info, warned)
+
+    def _install_update(self, info: dict, warned: list[str]) -> None:
+        """Download, stop what is running and hand over to the installer. `warned` = what may be stopped unasked."""
+        title = f"Update to {info['version']}"
         cancel = threading.Event()
         box = QProgressDialog("Downloading the update...", "Cancel", 0, 100, self)
         box.setWindowTitle(title)
@@ -1416,13 +1436,14 @@ class MainWindow(QMainWindow):
     # ================================================================ outputs
     def toggle_stream(self) -> None:
         c = self.core
+        over = self.hotbar if self.hotbar.isVisible() else self      # asked from the hotbar: show it on top of that
         if c.streaming:
-            if QMessageBox.question(self, "Stop streaming", "Stop streaming?") == QMessageBox.Yes:
+            if QMessageBox.question(over, "Stop streaming", "Stop streaming?") == QMessageBox.Yes:
                 c.stop_stream()
             return
         ok, msg = c.start_stream()
         if not ok:
-            QMessageBox.warning(self, "Streaming", msg)
+            QMessageBox.warning(over, "Streaming", msg)
         self._buttons()
 
     def toggle_record(self) -> None:
@@ -1794,8 +1815,8 @@ class MainWindow(QMainWindow):
             self._switch_collection_force(name)
 
     # ================================================================ misc
-    def open_settings(self, over=None) -> None:
-        d = SettingsDialog(self.core, over or self)
+    def open_settings(self) -> None:
+        d = SettingsDialog(self.core, self)
         d.applied.connect(lambda *changed: d.show_applied(self._settings_applied(*changed)))
         d.exec()
 

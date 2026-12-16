@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (QApplication, QComboBox, QFrame, QHBoxLayout, QLa
 from .. import winutil
 from .smooth import Anim
 from .looks import look
+from .settingsui import SettingsDialog
 from .widgets import button, icon
 
 log = logging.getLogger("elkk")
@@ -41,6 +42,12 @@ def _no_focus(w: QWidget, click_through: bool) -> None:
         u.SetWindowDisplayAffinity(hwnd, 0x11)       # WDA_EXCLUDEFROMCAPTURE: never ends up in a clip
     except Exception:  # noqa: BLE001
         pass
+
+
+def _topmost(w: QWidget) -> None:
+    u = C.WinDLL("user32")
+    u.SetWindowPos.argtypes = [C.c_void_p, C.c_void_p] + [C.c_int] * 4 + [C.c_uint]      # -1 must be pointer sized
+    u.SetWindowPos(int(w.winId()), C.c_void_p(-1), 0, 0, 0, 0, 0x1 | 0x2 | 0x10)
 
 
 class ClipToast(QWidget):
@@ -324,12 +331,8 @@ class Hotbar(QWidget):
             {"replay": self._replay_panel, "record": self._record_panel, "live": self._live_panel,
              "mic": self._mic_panel, "gallery": self._gallery_panel, "settings": self._settings_panel}[key]()
             self.actions.addStretch()
-        tall = key in ("mic", "gallery", "settings")
-        scr = QGuiApplication.primaryScreen().geometry()
-        self.panel.setFixedWidth(min(scr.width() - 80, {"mic": 660, "gallery": 1040, "settings": 1100}.get(key, 660)))
+        self._size_panel({"gallery": 1040, "settings": 1100}.get(key, 660), tall=key in ("mic", "gallery", "settings"))
         self.panel.setVisible(bool(key))
-        self.below.setVisible(not tall)
-        self.layout().setStretch(2, 1 if tall else 0)
         self.refresh()
 
     def _add(self, text: str, on, kind: str = "") -> QPushButton:
@@ -359,7 +362,31 @@ class Hotbar(QWidget):
 
     def _live_panel(self) -> None:
         self._live = self._add("", lambda: self._do("stream"), "primary")
-        self._add("Stream settings", lambda: self.win.open_settings(self))
+        self._add("Stream settings", lambda: self.show_app_settings(1))
+
+    def show_app_settings(self, row: int) -> None:
+        """The Settings window, inside the panel: a separate window ended up under the overlay and blocked it."""
+        self._return()
+        d = SettingsDialog(self.win.core, self.panel)
+        d.setWindowFlags(Qt.Widget)
+        d.nav.setCurrentRow(row)
+        d.applied.connect(lambda *changed: d.show_applied(self.win._settings_applied(*changed)))
+
+        def closed(_result: int) -> None:          # OK or Cancel: back to what the tile showed before
+            self.open_panel(self.current)
+        d.finished.connect(closed)
+
+        def back() -> None:
+            d.finished.disconnect(closed)
+            d.done(0)                               # also cancels a sign-in that is still waiting
+            d.deleteLater()
+        self._size_panel(1000, tall=True)
+        self._borrow(d, back)
+
+    def _size_panel(self, width: int, tall: bool) -> None:
+        self.panel.setFixedWidth(min(QGuiApplication.primaryScreen().geometry().width() - 80, width))
+        self.below.setVisible(not tall)
+        self.layout().setStretch(2, 1 if tall else 0)
 
     def _borrow(self, widget, give_back) -> None:
         self.holder.addWidget(widget)
@@ -373,7 +400,7 @@ class Hotbar(QWidget):
 
     def _mic_panel(self) -> None:
         self._mute = self._add("", lambda: self._do("mic_mute"), "primary")
-        self._add("All audio devices", lambda: self.win.open_settings(self))
+        self._add("All audio devices", lambda: self.show_app_settings(3))
         card, col = self.win.clips_panel.sound_card, self.win.clips_panel.sound_column
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
@@ -397,7 +424,7 @@ class Hotbar(QWidget):
         self._borrow(panel.block_widgets["library"], back)
 
     def _settings_panel(self) -> None:
-        self._add("Stream, video and audio settings", lambda: self.win.open_settings(self), "primary")
+        self._add("Stream, video and audio settings", lambda: self.show_app_settings(0), "primary")
         self._add("Open Elkk Studio", self._open_app)
         stack, page = self.win.stack, self.win.clips_panel.setup_page
         at = stack.indexOf(page)
@@ -437,6 +464,7 @@ class Hotbar(QWidget):
         self.raise_()
         self.activateWindow()
         self.timer.start()
+        QApplication.instance().installEventFilter(self)
         if ms:
             self._fade(0.0, 1.0, ms)
 
@@ -451,6 +479,7 @@ class Hotbar(QWidget):
             return
         self.anim.halt()
         self.timer.stop()
+        QApplication.instance().removeEventFilter(self)
         self._closing = True
         ms = 0 if now else look.anim(110)
         if ms:
@@ -463,6 +492,12 @@ class Hotbar(QWidget):
             self._closing = False
             self.hide()
             self.open_panel("")                 # hands borrowed widgets back to the main window
+
+    def eventFilter(self, obj, e) -> bool:
+        """While open: any message box, picker or other window of ours goes above the overlay, never under it."""
+        if e.type() == e.Type.Show and obj is not self and obj.isWidgetType() and obj.isWindow():
+            QTimer.singleShot(0, obj, lambda: _topmost(obj))
+        return False
 
     def paintEvent(self, _e) -> None:
         QPainter(self).fillRect(self.rect(), QColor(0, 0, 0, 185))
@@ -484,6 +519,8 @@ class Hotbar(QWidget):
 
     def _left(self) -> None:
         """Close when the user goes elsewhere, but not for our own dialogs and menus."""
-        active = QApplication.activeWindow()
-        if self.isVisible() and (active is None or active is self.win):
+        pid = C.c_ulong()
+        C.windll.user32.GetWindowThreadProcessId(C.windll.user32.GetForegroundWindow(), C.byref(pid))
+        ours = pid.value == os.getpid()         # includes Windows' own folder picker, which Qt does not list
+        if self.isVisible() and (not ours or QApplication.activeWindow() is self.win):
             self.close_bar()

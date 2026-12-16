@@ -1,5 +1,6 @@
 """Updating from inside the app: ask GitHub for the newest release, download its installer, check it and run it.
-Nothing is sent but the request itself, and nothing is installed unless the user says so."""
+Nothing is sent but the request itself. With automatic checks on, a new version found as the app loads is
+installed once without asking; otherwise the user is asked."""
 from __future__ import annotations
 
 import hashlib
