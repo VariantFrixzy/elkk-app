@@ -30,6 +30,10 @@ VersionInfoVersion={#AppVersion}
 VersionInfoProductName=Elkk Studio
 VersionInfoProductVersion={#AppVersion}
 CloseApplications=yes
+#ifdef SIGN
+SignTool=elkksign
+SignedUninstaller=yes
+#endif
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Shortcuts:"

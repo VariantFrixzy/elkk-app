@@ -37,12 +37,22 @@ if (Test-Path elkapp\google_client.json) { Copy-Item elkapp\google_client.json $
 else { Write-Warning "elkapp\google_client.json is missing: this build has no Connect YouTube button" }
 Copy-Item assets\fonts (Join-Path $app "fonts") -Recurse      # the interface font and its licence
 
+# Code signing uses the ELKK Tweaks certificate and script; skipped when its config is absent
+$store = "C:\Users\USER\Desktop\ElkMacro\ELKK-Store\app"
+$sign = Test-Path "$store\signing.cfg"
+if ($sign) {
+    powershell -NoProfile -ExecutionPolicy Bypass -File "$store\sign.ps1" $app
+    if ($LASTEXITCODE) { throw "Signing failed" }
+} else { Write-Warning "signing.cfg not found: this build is unsigned" }
+
 $zip = Join-Path $root "dist\Elkk-Studio-$Version-portable.zip"
 Remove-Item $zip -ErrorAction SilentlyContinue
 Compress-Archive -Path $app -DestinationPath $zip -CompressionLevel Optimal
 
 $iscc = Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"
 if (-not (Test-Path $iscc)) { $iscc = Join-Path ${env:ProgramFiles(x86)} "Inno Setup 6\ISCC.exe" }   # build server
-& $iscc "/DAppVersion=$Version" installer\elkk.iss
+if ($sign) {
+    & $iscc "/DAppVersion=$Version" /DSIGN "/Selkksign=powershell.exe -NoProfile -ExecutionPolicy Bypass -File `$q$store\sign.ps1`$q `$f" installer\elkk.iss
+} else { & $iscc "/DAppVersion=$Version" installer\elkk.iss }
 if ($LASTEXITCODE) { throw "Inno Setup failed" }
 Get-ChildItem dist | Where-Object { -not $_.PSIsContainer } | Select-Object Name, @{n = "MB"; e = { [math]::Round($_.Length / 1MB, 1) } }

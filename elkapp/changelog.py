@@ -4,6 +4,9 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.2", [
+        "The installer and the app are now signed, so Windows shows the publisher instead of an unknown-publisher warning.",
+    ]),
     ("1.3.1", [
         "A cleaner, flatter look with pill buttons and softer lines.",
         "New opening animation.",
