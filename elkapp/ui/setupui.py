@@ -37,6 +37,8 @@ class SetupDialog(QDialog):
         for box in (self.screen, self.mic, self.shortcut):
             box.setFixedWidth(look.s(260))
 
+        v.addWidget(row("Auto settings", "Checks your PC and internet and picks the best video settings and server.",
+                        button("Check...", on=lambda: self.win.open_auto())))
         v.addWidget(row("Streaming", "Optional. Sign in to Twitch or YouTube and the key is filled in.",
                         button("Connect...", on=lambda: self.win.open_settings(row=1))))
         foot = QHBoxLayout()

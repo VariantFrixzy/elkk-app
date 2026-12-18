@@ -87,6 +87,7 @@ def main(argv: list[str] | None = None) -> int:
     ui = core.store["ui"]
     winutil.chosen_priority = ui.get("priority") or ("low" if ui.get("low_priority") else "normal")
     winutil.set_priority(False)
+    win.start_link()
     if "--minimized" not in argv:
         win.show()
         if "--autoquit" not in argv:

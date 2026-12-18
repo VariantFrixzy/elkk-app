@@ -4,6 +4,10 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.0", [
+        "Auto settings (Tools menu): checks your PC and your internet connection, then sets the best stream picture, bitrate and the fastest Twitch server.",
+        "Follows your Elkk Launcher profile: switch it in Elkk Launcher and Studio switches to the linked profile.",
+    ]),
     ("1.2.7", [
         "First-launch setup: pick your screen, microphone and clip shortcut, and connect Twitch or YouTube.",
         "A changelog on the Updates page, and a short note after each update.",

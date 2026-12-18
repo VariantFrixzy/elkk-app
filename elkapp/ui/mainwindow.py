@@ -39,6 +39,7 @@ from .preview import Preview
 from .props import PropertiesDialog
 from .settingsui import SettingsDialog
 from .setupui import SetupDialog
+from .autoui import AutoDialog
 from .sounds import sounds
 from .uisounds import UiSounds
 from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refresh_icons, restyle, set_icon
@@ -617,6 +618,7 @@ class MainWindow(QMainWindow):
         self.menu_coll.aboutToShow.connect(self._fill_collections)
 
         m = menu.addMenu("Tools")
+        m.addAction("Auto settings (best for this PC and internet)...", self.open_auto)
         m.addAction("Install virtual camera (asks for admin once)", lambda: self._vcam_register(True))
         m.addAction("Remove virtual camera", lambda: self._vcam_register(False))
         m.addAction("Install export tools (clip trimming, GIF, thumbnails)", lambda: self.clips.install_tools())
@@ -1745,6 +1747,30 @@ class MainWindow(QMainWindow):
         self.core.store.load_profile(n)
         self._profile_changed()
 
+    def open_auto(self) -> None:
+        AutoDialog(self).exec()
+
+    # ---- Elkk Launcher link: follow the profile Hub points at (see link.py)
+    def start_link(self) -> None:
+        self._link_timer = QTimer(self)
+        self._link_timer.timeout.connect(self._check_link)
+        self._link_timer.start(2500)
+        QTimer.singleShot(1500, self._check_link)
+
+    def _check_link(self) -> None:
+        from .. import link
+        name, rev = link.pending("studio")
+        if name is None:
+            return
+        st, c = self.core.store, self.core
+        if name and name != st.cfg["profile"]:
+            if name not in st.profiles():
+                self.notify(f"Elkk Launcher wants the Studio profile '{name}', but it does not exist. Make it in Profiles > New.")
+            elif c.streaming or c.recording or c.replay_on:
+                return                      # busy: try again in a moment, the live session is not interrupted
+            else:
+                self._switch_profile(name)
+        link.ack("studio", rev)
     def _profile_changed(self) -> None:
         self._settings_applied(True, True, True)        # video, shortcuts, priority and outputs, right away
         self.clips_panel.refresh_status()

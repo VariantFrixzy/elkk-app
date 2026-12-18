@@ -32,6 +32,7 @@ exe = EXE(
     target_arch=None,
     codesign_identity=None,
     entitlements_file=None,
+    version='C:/Users/USER/Desktop/ElkApp/version_info.txt',
     icon=['assets/elkk.ico'],
 )
 coll = COLLECT(
