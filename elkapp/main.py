@@ -89,9 +89,12 @@ def main(argv: list[str] | None = None) -> int:
     winutil.set_priority(False)
     win.start_link()
     if "--minimized" not in argv:
-        win.show()
         if "--autoquit" not in argv:
-            QTimer.singleShot(600, win, win.greet)
+            from .ui import intro
+            intro.play(win)         # shows the window with the opening animation
+            QTimer.singleShot(1900, win, win.greet)
+        else:
+            win.show()
     else:
         win.hide()
     if "--autoquit" in argv:        # test hook: exit cleanly after N seconds

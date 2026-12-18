@@ -1660,6 +1660,9 @@ class MainWindow(QMainWindow):
             self.video_pending = False
             self.notify("Video settings applied.")
         sounds.music(shown)
+        self.slow.setInterval(1000 if shown else 3000)      # in the tray nobody sees the status bar: tick less, draw nothing
+        if not shown:
+            return
         st = c.stats()
         now = time.monotonic()
         total = (st.get("stream") or st.get("record") or {}).get("bytes", 0)

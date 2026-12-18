@@ -291,7 +291,7 @@ def qss() -> str:
 * {{ font-family: '{fam}', 'Segoe UI'; font-size: {S(12)}px; }}
 QWidget {{ color: {c['text']}; }}
 QMainWindow, QDialog {{ background: {c['bg']}; }}
-QFrame#side {{ background: {side}; border: none; border-right: 1px solid {c['line']}; }}
+QFrame#side {{ background: {side}; border: none; }}
 QFrame#card {{ background: {card}; border: 1px solid {edge}; border-radius: {r}px; }}
 QFrame#card[on="true"] {{ border-color: {rgba(c['accent'], .5)}; }}
 QLabel#h1 {{ font-size: {S(22)}px; font-weight: 600; }}
@@ -302,12 +302,12 @@ QLabel#sec {{ color: {c['dim']}; font-size: {S(10)}px; font-weight: 700; padding
 QLabel#tag {{ background: {c['panel3']}; color: {c['muted']}; border-radius: 6px; padding: 2px {S(8)}px; font-size: {S(10)}px; font-weight: 700; }}
 QLabel#tag[on="true"] {{ background: {c['soft']}; color: {c['accent']}; }}
 QLabel#error {{ color: {c['bad']}; }}
-QPushButton {{ background: {c['panel2']}; border: 1px solid {c['line2']}; border-radius: {rs}px; padding: {pv}px {ph}px; font-weight: 600; }}
+QPushButton {{ background: {c['panel2']}; border: 1px solid transparent; border-radius: {max(rs, S(14))}px; padding: {pv}px {ph}px; font-weight: 500; }}
 QPushButton:hover {{ background: {c['panel3']}; border-color: {rgba(c['accent'], .45) if v['effects'] and not v['performance_mode'] else c['line2']}; }}
 QPushButton:pressed {{ background: {c['panel2']}; }}
 QPushButton:disabled {{ color: {c['dim']}; border-color: {c['line']}; }}
 QPushButton:checked {{ background: {c['soft']}; border-color: {c['accent']}; color: {c['accent']}; }}
-QPushButton#primary {{ background: {c['accent']}; color: {c['ink']}; border-color: {c['accent']}; }}
+QPushButton#primary {{ background: {c['accent']}; color: {c['ink']}; border-color: {c['accent']}; font-weight: 600; }}
 QPushButton#primary:hover {{ background: {c['accent2']}; }}
 QPushButton#primary:disabled {{ background: {c['panel3']}; color: {c['dim']}; border-color: {c['panel3']}; }}
 QPushButton#danger {{ background: #c4514e; color: #ffffff; border-color: #c4514e; }}
@@ -316,12 +316,12 @@ QPushButton#ghost {{ background: transparent; border-color: transparent; color: 
 QPushButton#ghost:hover {{ background: {c['panel2']}; color: {c['text']}; }}
 QPushButton#nav {{ background: transparent; border: none; text-align: left; color: {c['muted']}; font-weight: 500; padding: {pv}px {S(12)}px; border-radius: {rs}px; }}
 QPushButton#nav:hover {{ background: {c['panel']}; color: {c['text']}; }}
-QPushButton#nav:checked {{ background: {c['panel2']}; color: {c['text']}; }}
+QPushButton#nav:checked {{ background: {c['soft']}; color: {c['text']}; font-weight: 600; }}
 QToolButton {{ background: transparent; border: 1px solid transparent; border-radius: {max(4, rs - 2)}px; padding: {S(4)}px; }}
 QToolButton:hover {{ background: {c['panel3']}; }}
 QToolButton::menu-indicator {{ image: none; }}
 QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox, QPlainTextEdit, QTextEdit {{
-    background: {c['panel2']}; border: 1px solid {c['line2']}; border-radius: {rs}px; padding: {S(5)}px {S(10)}px;
+    background: {c['panel2']}; border: 1px solid transparent; border-radius: {rs}px; padding: {S(5)}px {S(10)}px;
     selection-background-color: {c['accent']}; selection-color: {c['ink']}; }}
 QLineEdit:focus, QSpinBox:focus, QDoubleSpinBox:focus, QComboBox:focus, QPlainTextEdit:focus {{ border-color: {c['accent']}; }}
 QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled {{ color: {c['dim']}; border-color: {c['line']}; }}
@@ -357,7 +357,7 @@ QTabWidget::pane {{ border: none; border-top: 1px solid {c['line']}; }}
 QTabBar {{ background: transparent; }}
 QTabBar::tab {{ background: transparent; color: {c['muted']}; border: none; border-radius: {rs}px; padding: {S(7)}px {S(13)}px; margin: 0 2px {S(6)}px 0; font-weight: 600; }}
 QTabBar::tab:hover {{ color: {c['text']}; }}
-QTabBar::tab:selected {{ background: {c['panel3']}; color: {c['text']}; }}
+QTabBar::tab:selected {{ background: {c['soft']}; color: {c['text']}; }}
 QTabBar#sub::tab {{ font-weight: 500; font-size: {S(11)}px; padding: {S(4)}px {S(11)}px; }}
 QTabBar#sub::tab:selected {{ background: {c['soft']}; color: {c['accent']}; }}
 QGroupBox {{ background: {card}; border: 1px solid {edge}; border-radius: {r}px; margin-top: {S(20)}px; padding: {S(10)}px; }}
