@@ -4,6 +4,10 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.4", [
+        "New in Settings: Elkk's App Settings. Send this app's look to Elkk Launcher and ELKK Tweaks, or use theirs, with an option to keep in sync at start.",
+        "The tutorial is now a dark glass box with a Skip button and more detail.",
+    ]),
     ("1.3.3", [
         "New tutorial: Help, Tutorial shows how every part of Elkk Studio works, step by step.",
     ]),

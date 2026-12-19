@@ -84,9 +84,9 @@ class SettingsDialog(QDialog):
         root.addLayout(right, 1)
         made = {name: fn() for name, fn in (("App", self._general), ("Stream", self._stream), ("Output", self._output),
                                             ("Audio", self._audio), ("Video", self._video), ("Hotkeys", self._hotkeys),
-                                            ("Advanced", self._advanced))}
+                                            ("Advanced", self._advanced), ("Shared", self._shared))}
         for group, names in (("General", ("App", "Hotkeys", "Advanced")), ("Stream", ("Stream",)),
-                             ("Output", ("Output",)), ("Video && audio", ("Video", "Audio"))):
+                             ("Output", ("Output",)), ("Video && audio", ("Video", "Audio")), ("Elkk's App Settings", ("Shared",))):
             self.nav.addItem(group.replace("&&", "&"))
             if len(names) == 1:
                 self.stack.addWidget(made[names[0]])
@@ -99,6 +99,44 @@ class SettingsDialog(QDialog):
         self.nav.setCurrentRow(0)
 
     # ---------------------------------------------------------------- pages
+    def _shared(self) -> QWidget:
+        """Elkk's App Settings: one look shared with Elkk Launcher and ELKK Tweaks."""
+        from .. import shared
+        from . import looks
+        w = QWidget()
+        lay = QVBoxLayout(w)
+        intro = QLabel("Elkk Launcher, ELKK Tweaks and Elkk Studio can share one look: theme, accent color, background picture or video, dimming, blur and animations. "
+                       "It is kept in a folder on this PC and never uploaded.")
+        intro.setWordWrap(True)
+        info = QLabel()
+        info.setWordWrap(True)
+        use, send = QPushButton("Use it here"), QPushButton("Send my look")
+        auto = QCheckBox("Keep in sync when Elkk Studio opens")
+        auto.setChecked(bool(looks.look["shared_auto"]))
+
+        def refresh() -> None:
+            sl = shared.read()
+            info.setText(f"Shared look: saved by {sl['by']} on {sl['time']} (theme {sl['theme']}, accent {sl['accent']}{', with a background' if sl['bg'] else ''})." if sl
+                         else "Shared look: nothing saved yet.")
+            use.setEnabled(bool(sl))
+
+        def do_send() -> None:
+            looks.send_shared()
+            refresh()
+            self.status.setText("Look saved for the other Elkk apps.")
+
+        def do_use() -> None:
+            self.status.setText("Shared look applied." if looks.use_shared() else "No shared look yet.")
+
+        send.clicked.connect(do_send)
+        use.clicked.connect(do_use)
+        auto.toggled.connect(lambda on: looks.look.set("shared_auto", bool(on)))
+        for x in (intro, info, use, send, auto):
+            lay.addWidget(x)
+        lay.addStretch(1)
+        refresh()
+        return w
+
     def _general(self) -> QWidget:
         w, f = QWidget(), QFormLayout()
         w.setLayout(f)

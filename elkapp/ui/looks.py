@@ -70,7 +70,7 @@ DEFAULTS = {
     "theme_schedule": False, "day_skin": "none", "night_skin": "none", "game_skin": "",
     # look
     "panel_style": "solid", "ui_font": "poppins", "own_font": "", "ui_radius": 14, "ui_card": 1.0, "ui_side": 216,
-    "ui_scale": 1.0, "anim_speed": 1.0, "compact": False, "animations": True, "effects": True, "high_contrast": False,
+    "shared_auto": False, "ui_scale": 1.0, "anim_speed": 1.0, "compact": False, "animations": True, "effects": True, "high_contrast": False,
     "performance_mode": False,
     # layout
     "side_right": False, "slim_side": False, "show_status": True, "show_search": True, "nav_hidden": [], "nav_order": [],
@@ -388,3 +388,35 @@ def apply(app: QApplication) -> None:
     if app.styleSheet() != sheet:           # restyling every widget is the slow part: only when it changed
         app.setStyleSheet("")               # swapping one sheet for another takes Qt several times as long
         app.setStyleSheet(sheet)
+
+
+def send_shared() -> None:
+    """Saves this app's look where the other Elkk apps can use it (see elkapp/shared.py)."""
+    from .. import shared
+    bg = look.files / look["bg_file"] if look["bg_file"] else None
+    shared.write("studio", {"theme": look["theme"] if look["theme"] in ("dark", "light") else "dark", "accent": look["accent"],
+                            "dim": look["bg_dim"], "blur": look["bg_blur"], "fit": look["bg_fit"], "anim": bool(look["animations"])}, bg)
+
+
+def use_shared() -> bool:
+    """Takes the look the other Elkk apps saved. False when there is none."""
+    import shutil
+    from .. import shared
+    sl = shared.read()
+    if not sl:
+        return False
+    for k, v in (("theme", sl["theme"]), ("accent", sl["accent"]), ("bg_dim", sl["dim"]), ("bg_blur", sl["blur"]), ("bg_fit", sl["fit"]), ("animations", sl["anim"])):
+        look.set(k, v)
+    p = shared.bg_path(sl)
+    if p:
+        name = "bg" + p.suffix.lower()
+        for old in look.files.glob("bg.*"):
+            try:
+                old.unlink()
+            except OSError:
+                pass
+        shutil.copyfile(p, look.files / name)
+        look.set("bg_file", name)
+    else:
+        look.set("bg_file", "")
+    return True

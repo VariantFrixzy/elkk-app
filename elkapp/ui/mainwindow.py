@@ -149,6 +149,11 @@ class MainWindow(QMainWindow):
         self.core, self.clips, self.E = core, clips, core.engine
         if look.path != core.store.root / "appearance.json":
             theme.apply(QApplication.instance(), core.store.root)
+        if look["shared_auto"]:
+            try:
+                looks.use_shared()           # keep in sync: take the look the other Elkk apps saved
+            except Exception:  # noqa: BLE001
+                log.exception("shared look")
         self.setWindowTitle(f"{APP_NAME} {__version__} beta")
         self.setWindowIcon(app_icon())
         self.setMinimumSize(1060, 680)
