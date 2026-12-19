@@ -4,6 +4,9 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.6", [
+        "New on the Clips page: Delete old clips, which removes clips older than the number of days you choose (it asks first).",
+    ]),
     ("1.3.5", [
         "The tutorial now has pictures of the real app on its slides.",
     ]),

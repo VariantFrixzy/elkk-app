@@ -184,6 +184,22 @@ class ClipsPanel(Page):
             self.length.setCurrentIndex(i)
             self.length.blockSignals(False)
 
+    def _delete_old(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+        days, ok = QInputDialog.getInt(self, "Delete old clips", "Delete clips and recordings in the clips folder that are older than this many days:", 30, 1, 3650)
+        if not ok:
+            return
+        old = self.c.old_clips(days)
+        if not old:
+            QMessageBox.information(self, "Delete old clips", "No clips are that old.")
+            return
+        mb = sum(i["size"] for i in old) / 1048576
+        if QMessageBox.question(self, "Delete old clips", f"Delete {len(old)} files ({mb:.0f} MB) older than {days} days? This cannot be undone.") != QMessageBox.Yes:
+            return
+        n, freed = self.c.delete_old(days)
+        self.refresh_library()
+        QMessageBox.information(self, "Delete old clips", f"Deleted {n} files, freed {freed / 1048576:.0f} MB.")
+
     def _install_tools(self) -> None:
         self.c.install_tools(lambda ok, msg: QTimer.singleShot(0, self, self.refresh_library))
 
@@ -218,7 +234,9 @@ class ClipsPanel(Page):
         self.tools = button("Install export tools (trim, GIF, TikTok, thumbnails)", "plus", on=self._install_tools)
         self.dlbar = QProgressBar()
         self.dlbar.setVisible(False)
+        self.tidy = button("Delete old clips…", "close", on=self._delete_old)
         card.body.addWidget(self.tools)
+        card.body.addWidget(self.tidy)
         card.body.addWidget(self.dlbar)
         self.refresh_library()
         return card

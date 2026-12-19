@@ -613,6 +613,22 @@ class Clips:
         items.sort(key=lambda x: x["mtime"], reverse=True)
         return items[:limit]
 
+    def old_clips(self, days: int) -> list[dict]:
+        """Library files (never the replay buffer) last changed more than `days` days ago."""
+        cut = time.time() - max(1, int(days)) * 86400
+        return [i for i in self.library(limit=10**6) if i["mtime"] < cut]
+
+    def delete_old(self, days: int) -> tuple[int, int]:
+        n = freed = 0
+        for i in self.old_clips(days):
+            try:
+                self.delete(i["name"])
+                n += 1
+                freed += i["size"]
+            except OSError:
+                continue
+        return n, freed
+
     def path_of(self, name: str) -> Path:
         p = (self.folder() / Path(name).name).resolve()
         if p.parent != self.folder().resolve() or not p.exists():
