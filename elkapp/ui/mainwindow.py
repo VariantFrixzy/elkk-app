@@ -17,7 +17,7 @@ from PySide6.QtCore import QEvent, QPoint, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QIcon, QKeySequence, QPainter, QPixmap
 from PySide6.QtWidgets import (QPlainTextEdit, QCompleter, QApplication,QComboBox, QDialog, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QProgressDialog,
                                QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPushButton,
-                               QSpinBox, QStackedWidget, QSystemTrayIcon, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QSpinBox, QStackedWidget, QSystemTrayIcon, QTextBrowser, QToolButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .. import __version__, changelog
@@ -624,6 +624,7 @@ class MainWindow(QMainWindow):
         m.addAction("Install export tools (clip trimming, GIF, thumbnails)", lambda: self.clips.install_tools())
 
         m = menu.addMenu("Help")
+        m.addAction("Tutorial: how Elkk Studio works", self.show_tutorial)
         m.addAction("Keyboard shortcuts", self.show_shortcuts)
         m.addAction("Source code", lambda: webbrowser.open(SOURCE_URL))
         m.addAction("OBS Studio (the engine)", lambda: webbrowser.open(OBS_URL))
@@ -700,6 +701,59 @@ class MainWindow(QMainWindow):
             self.remove_scene()
         else:
             self.remove_items()
+
+    def show_tutorial(self) -> None:
+        steps = (
+            ("1. The Studio page", "This is where you record or stream. The big preview shows what viewers will see. Below it are the Record and Stream buttons. On the side: <b>Scenes</b> (layouts you can switch between), <b>Sources</b> (what is in a scene) and the <b>audio mixer</b>."),
+            ("2. Make your first scene", "Pick a scene, then press <b>+</b> in Sources. Choose <b>Game capture</b> or <b>Display capture</b> for your screen, <b>Webcam</b> for your camera, <b>Microphone</b> or <b>Desktop audio</b> for sound. Drag a source in the preview to move it, drag a corner to resize it."),
+            ("3. Check your sound", "In the mixer, speak or play a game. The bars should move. Drag a slider to change the volume, or press the speaker to mute."),
+            ("4. Record", "Press <b>Record</b>. Press it again to stop. Recordings go to your Videos folder; the folder can be changed in Settings."),
+            ("5. Stream", "Open <b>Settings</b>, connect your stream service (or paste a stream key), then press <b>Stream</b> on the Studio page. TikTok LIVE has its own steps in Settings. Press <b>Stream</b> again to stop."),
+            ("6. Instant replay clips", "Open <b>Clips</b>. Turn on the instant replay, then play. When something great happens, press your clip hotkey and the last seconds are saved. Your clips show up in the list, named after the game. Open one to play, trim, export a GIF or a thumbnail."),
+            ("7. Clip setup", "Choose the clip length, quality and the hotkey, and which folder to save in. If trimming or GIF export asks for tools, use <b>Tools, Install export tools</b> once."),
+            ("8. Auto settings", "<b>Tools, Auto settings</b> tests your PC and internet and picks the best quality for you. Use it if your game stutters while recording."),
+            ("9. Customize", "Change colors, the logo, and which pages and blocks you see."),
+            ("10. Updates and help", "<b>Updates</b> shows the newest version. <b>Help, Keyboard shortcuts</b> lists the editing shortcuts. If something goes wrong, <b>Open the log file</b> (in the menu) shows what happened."),
+        )
+        slides = [("Welcome to Elkk Studio", "This short tutorial goes through every part of the app, one slide at a time. Use Next and Back.")]
+        slides += list(steps)
+        slides.append(("You are ready", "That is everything. Open this tutorial again any time from <b>Help, Tutorial</b>."))
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Tutorial: how Elkk Studio works")
+        dlg.resize(620, 460)
+        lay = QVBoxLayout(dlg)
+        count, title, body = QLabel(), QLabel(), QTextBrowser()
+        title.setStyleSheet("font-size:20px;font-weight:600")
+        body.setFrameShape(QFrame.NoFrame)
+        for w in (count, title, body):
+            lay.addWidget(w)
+        row = QHBoxLayout()
+        back, nxt = QPushButton("Back"), QPushButton("Next")
+        row.addWidget(back)
+        row.addStretch(1)
+        row.addWidget(nxt)
+        lay.addLayout(row)
+        pos = [0]
+
+        def draw() -> None:
+            t, d = slides[pos[0]]
+            count.setText(f"Step {pos[0] + 1} of {len(slides)}")
+            title.setText(t)
+            body.setHtml(f"<p style='font-size:15px;line-height:150%'>{d}</p>")
+            back.setEnabled(pos[0] > 0)
+            nxt.setText("Done" if pos[0] == len(slides) - 1 else "Next")
+
+        def step(delta: int) -> None:
+            if delta > 0 and pos[0] == len(slides) - 1:
+                dlg.accept()
+                return
+            pos[0] = max(0, min(len(slides) - 1, pos[0] + delta))
+            draw()
+
+        back.clicked.connect(lambda: step(-1))
+        nxt.clicked.connect(lambda: step(1))
+        draw()
+        dlg.exec()
 
     def show_shortcuts(self) -> None:
         rows = (("Undo / redo", "Ctrl+Z / Ctrl+Y"), ("Copy / paste", "Ctrl+C / Ctrl+V"), ("Paste a duplicate", "Ctrl+Shift+V"),
