@@ -725,16 +725,23 @@ class MainWindow(QMainWindow):
         slides = [("Welcome to Elkk Studio", "This short tutorial goes through every part of the app, one slide at a time. Use Next and Back.")]
         slides += list(steps)
         slides.append(("You are ready", "That is everything. Open this tutorial again any time from <b>Help, Tutorial</b>."))
+        pics = {"Welcome to Elkk Studio": "studio-main", "The Studio page": "studio-main", "Scenes": "studio-main", "Sources": "studio-main",
+                "The audio mixer": "studio-main", "Record": "studio-main", "Stream": "studio-settings",
+                "Instant replay and clips": "studio-clips", "Your clips library": "studio-clips", "Clip setup": "studio-clipsetup",
+                "Customize": "studio-customize"}
+        base = Path(sys.executable).parent / "tutorial" if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "assets" / "tutorial"
         dlg = QDialog(self)
         dlg.setWindowTitle("Tutorial: how Elkk Studio works")
-        dlg.resize(640, 420)
+        dlg.resize(680, 700)
         lay = QVBoxLayout(dlg)
         dlg.setStyleSheet("QDialog{background:rgba(8,9,11,238);border:1px solid rgba(255,255,255,45);border-radius:22px} QTextBrowser{background:transparent;color:#e8ece9} QLabel{color:#e8ece9}")
         dlg.setWindowOpacity(0.97)
-        count, title, body = QLabel(), QLabel(), QTextBrowser()
+        count, title, body, pic = QLabel(), QLabel(), QTextBrowser(), QLabel()
+        pic.setAlignment(Qt.AlignCenter)
         title.setStyleSheet("font-size:20px;font-weight:600")
         body.setFrameShape(QFrame.NoFrame)
-        for w in (count, title, body):
+        body.setMinimumHeight(190)
+        for w in (count, title, pic, body):
             lay.addWidget(w)
         row = QHBoxLayout()
         back, nxt, skip = QPushButton("Back"), QPushButton("Next"), QPushButton("Skip")
@@ -750,6 +757,10 @@ class MainWindow(QMainWindow):
             count.setText(f"Step {pos[0] + 1} of {len(slides)}")
             title.setText(t)
             body.setHtml(f"<p style='font-size:15px;line-height:150%'>{d}</p>")
+            img = QPixmap(str(base / f"{pics.get(t, '')}.png"))
+            pic.setVisible(not img.isNull())
+            if not img.isNull():
+                pic.setPixmap(img.scaledToWidth(500, Qt.SmoothTransformation))
             back.setEnabled(pos[0] > 0)
             nxt.setText("Done" if pos[0] == len(slides) - 1 else "Next")
             skip.setVisible(pos[0] < len(slides) - 1)

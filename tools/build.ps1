@@ -36,6 +36,7 @@ Copy-Item assets\elkk.ico $app
 if (Test-Path elkapp\google_client.json) { Copy-Item elkapp\google_client.json $app }   # "Connect YouTube"
 else { Write-Warning "elkapp\google_client.json is missing: this build has no Connect YouTube button" }
 Copy-Item assets\fonts (Join-Path $app "fonts") -Recurse      # the interface font and its licence
+Copy-Item assets\tutorial (Join-Path $app "tutorial") -Recurse     # pictures for Help, Tutorial
 
 # Code signing uses the ELKK Tweaks certificate and script; skipped when its config is absent
 $store = "C:\Users\USER\Desktop\ElkMacro\ELKK-Store\app"
