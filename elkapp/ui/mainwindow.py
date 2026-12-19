@@ -704,33 +704,38 @@ class MainWindow(QMainWindow):
 
     def show_tutorial(self) -> None:
         steps = (
-            ("1. The Studio page", "This is where you record or stream. The big preview shows what viewers will see. Below it are the Record and Stream buttons. On the side: <b>Scenes</b> (layouts you can switch between), <b>Sources</b> (what is in a scene) and the <b>audio mixer</b>."),
-            ("2. Make your first scene", "Pick a scene, then press <b>+</b> in Sources. Choose <b>Game capture</b> or <b>Display capture</b> for your screen, <b>Webcam</b> for your camera, <b>Microphone</b> or <b>Desktop audio</b> for sound. Drag a source in the preview to move it, drag a corner to resize it."),
-            ("3. Check your sound", "In the mixer, speak or play a game. The bars should move. Drag a slider to change the volume, or press the speaker to mute."),
-            ("4. Record", "Press <b>Record</b>. Press it again to stop. Recordings go to your Videos folder; the folder can be changed in Settings."),
-            ("5. Stream", "Open <b>Settings</b>, connect your stream service (or paste a stream key), then press <b>Stream</b> on the Studio page. TikTok LIVE has its own steps in Settings. Press <b>Stream</b> again to stop."),
-            ("6. Instant replay clips", "Open <b>Clips</b>. Turn on the instant replay, then play. When something great happens, press your clip hotkey and the last seconds are saved. Your clips show up in the list, named after the game. Open one to play, trim, export a GIF or a thumbnail."),
-            ("7. Clip setup", "Choose the clip length, quality and the hotkey, and which folder to save in. If trimming or GIF export asks for tools, use <b>Tools, Install export tools</b> once."),
-            ("8. Auto settings", "<b>Tools, Auto settings</b> tests your PC and internet and picks the best quality for you. Use it if your game stutters while recording."),
-            ("9. Customize", "Change colors, the logo, and which pages and blocks you see."),
-            ("10. Updates and help", "<b>Updates</b> shows the newest version. <b>Help, Keyboard shortcuts</b> lists the editing shortcuts. If something goes wrong, <b>Open the log file</b> (in the menu) shows what happened."),
+            ("The Studio page", "This is the main page. The big <b>preview</b> shows exactly what viewers or your recording will see. Under it are the <b>Record</b>, <b>Stream</b> and <b>Replay</b> buttons. On the side you find three boxes: <b>Scenes</b>, <b>Sources</b> and the <b>audio mixer</b>."),
+            ("Scenes", "A scene is one layout, for example <i>Gameplay</i> or <i>Just chatting</i>. Make as many as you like with the <b>+</b> in the Scenes box, and click one to switch to it. Switching scenes while live changes what viewers see right away."),
+            ("Sources", "Sources are the things inside a scene. Press <b>+</b> in Sources and choose: <b>Game capture</b> (best for games), <b>Display capture</b> (your whole screen), <b>Window capture</b> (one app), <b>Webcam</b>, <b>Image</b>, <b>Text</b>, <b>Microphone</b> or <b>Desktop audio</b>. Drag a source in the preview to move it, drag a corner to resize it, hold Alt and drag a handle to crop."),
+            ("The audio mixer", "Every sound source has a bar and a slider. Speak or play a game: the bar should move. Drag the slider to change the volume. Press the speaker to mute. If your voice is quiet or too loud here, fix it here before you record. <b>Advanced audio</b> (in the menu) has more controls."),
+            ("Record", "Press <b>Record</b> to start and press it again to stop. The red timer shows the length. Recordings are saved in your Videos folder. Change the folder, the quality and the file format in <b>Settings</b>."),
+            ("Stream", "Open <b>Settings</b> and connect your stream service, or paste a stream key. Then press <b>Stream</b> on the Studio page. The button shows <b>LIVE</b> while you are on air. Press it again to stop. TikTok LIVE has its own short steps on the Settings page."),
+            ("Instant replay and clips", "Open <b>Clips</b>. Turn on the <b>instant replay</b>. Elkk Studio now keeps the last seconds of your game in memory. When something great happens, press your clip hotkey and those seconds are saved as a clip. Clips are named after the game and the time."),
+            ("Your clips library", "The Clips page lists every clip. Click one to play it. You can <b>trim</b> it, export a <b>GIF</b>, make a <b>thumbnail</b> and open the folder. If trimming or GIF export asks for tools, use <b>Tools, Install export tools</b> once."),
+            ("Clip setup", "<b>Clip setup</b> chooses the replay length, the video quality, the hotkey and the folder clips are saved in. A longer replay uses more memory."),
+            ("Auto settings", "<b>Tools, Auto settings</b> tests your PC and your internet and picks the best quality for you. Use it when your game stutters while you record or stream."),
+            ("Customize", "<b>Customize</b> changes colors, the logo and the skin, and lets you hide pages and blocks you do not use."),
+            ("Updates, help and problems", "<b>Updates</b> shows the newest version. <b>Help, Keyboard shortcuts</b> lists editing shortcuts. If something goes wrong, <b>Open the log file</b> (in the menu) shows what happened."),
         )
         slides = [("Welcome to Elkk Studio", "This short tutorial goes through every part of the app, one slide at a time. Use Next and Back.")]
         slides += list(steps)
         slides.append(("You are ready", "That is everything. Open this tutorial again any time from <b>Help, Tutorial</b>."))
         dlg = QDialog(self)
         dlg.setWindowTitle("Tutorial: how Elkk Studio works")
-        dlg.resize(620, 460)
+        dlg.resize(640, 420)
         lay = QVBoxLayout(dlg)
+        dlg.setStyleSheet("QDialog{background:rgba(8,9,11,238);border:1px solid rgba(255,255,255,45);border-radius:22px} QTextBrowser{background:transparent;color:#e8ece9} QLabel{color:#e8ece9}")
+        dlg.setWindowOpacity(0.97)
         count, title, body = QLabel(), QLabel(), QTextBrowser()
         title.setStyleSheet("font-size:20px;font-weight:600")
         body.setFrameShape(QFrame.NoFrame)
         for w in (count, title, body):
             lay.addWidget(w)
         row = QHBoxLayout()
-        back, nxt = QPushButton("Back"), QPushButton("Next")
+        back, nxt, skip = QPushButton("Back"), QPushButton("Next"), QPushButton("Skip")
         row.addWidget(back)
         row.addStretch(1)
+        row.addWidget(skip)
         row.addWidget(nxt)
         lay.addLayout(row)
         pos = [0]
@@ -742,6 +747,7 @@ class MainWindow(QMainWindow):
             body.setHtml(f"<p style='font-size:15px;line-height:150%'>{d}</p>")
             back.setEnabled(pos[0] > 0)
             nxt.setText("Done" if pos[0] == len(slides) - 1 else "Next")
+            skip.setVisible(pos[0] < len(slides) - 1)
 
         def step(delta: int) -> None:
             if delta > 0 and pos[0] == len(slides) - 1:
@@ -750,6 +756,7 @@ class MainWindow(QMainWindow):
             pos[0] = max(0, min(len(slides) - 1, pos[0] + delta))
             draw()
 
+        skip.clicked.connect(dlg.accept)
         back.clicked.connect(lambda: step(-1))
         nxt.clicked.connect(lambda: step(1))
         draw()
