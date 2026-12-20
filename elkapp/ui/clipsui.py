@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QDoubleSpinBox, QFi
                                QLabel, QListWidget, QListWidgetItem, QMenu, QMessageBox, QProgressBar, QSpinBox, QVBoxLayout, QWidget)
 
 from .. import winutil
-from ..clips import CODECS, CONTAINERS, POPUP_POS, QUALITY, RESOLUTIONS, Clips, ffmpeg_path
+from ..clips import CODECS, CONTAINERS, QUALITY, RESOLUTIONS, Clips, ffmpeg_path
 from .looks import CLIPS_BLOCKS, look
 from .widgets import Bitrate, Card, Page, Switch, button, label, paint_icon, pixmap, restyle, row, slider
 
@@ -405,7 +405,6 @@ class ClipsPanel(Page):
 
         f = Card("Pop-up and folder")
         check(f, "Show a pop-up when a clip is saved", "popup")
-        f.body.addWidget(row("Pop-up position", "", combo([(p.replace("-", " ").title(), p) for p in POPUP_POS], "popup_pos")))
         fr = QHBoxLayout()
         self.folder_edit = QLineEdit(str(self.c.folder()))
         self.folder_edit.setReadOnly(True)
@@ -425,48 +424,9 @@ class ClipsPanel(Page):
             k.body.addWidget(row(text, "", e))
         right.addWidget(k)
 
-        g = Card("Automatic replay for games")
-        check(g, "Instant replay while a listed game is open", "auto_replay")
-        self.games = QListWidget()
-        self.games.setMaximumHeight(look.s(100))
-        for e in s["auto_games"]:
-            self.games.addItem(e)
-        line = QHBoxLayout()
-        self.game_in = QComboBox()
-        self.game_in.setEditable(True)
-        self.game_in.lineEdit().setPlaceholderText("game.exe")
-        line.addWidget(self.game_in, 1)
-        line.addWidget(button("Add", "plus", on=self._add_game))
-        line.addWidget(button("Remove", kind="ghost", on=self._rem_game))
-        g.body.addWidget(self.games)
-        g.body.addLayout(line)
-        self.game_in.showPopup = self._fill_games
-        right.addWidget(g)
         left.addStretch()
         right.addStretch()
         return page
-
-    def _fill_games(self) -> None:
-        from PySide6.QtWidgets import QComboBox as _C
-        names = sorted(n for n in winutil.running_exes() if n.endswith(".exe") and n not in ("svchost.exe", "system"))
-        self.game_in.clear()
-        self.game_in.addItems(names)
-        _C.showPopup(self.game_in)
-
-    def _add_game(self) -> None:
-        t = self.game_in.currentText().strip()
-        if t:
-            cur = list(self.c.s["auto_games"]) + [t]
-            self._set(auto_games=cur)
-            self.games.clear()
-            self.games.addItems(self.c.s["auto_games"])
-
-    def _rem_game(self) -> None:
-        it = self.games.currentItem()
-        if it:
-            self._set(auto_games=[g for g in self.c.s["auto_games"] if g != it.text()])
-            self.games.clear()
-            self.games.addItems(self.c.s["auto_games"])
 
     def _pick_folder(self) -> None:
         d = QFileDialog.getExistingDirectory(self.folder_edit, "Clips folder", str(self.c.folder()))

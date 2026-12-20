@@ -4,6 +4,9 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.8", [
+        "Simpler: removed the Customize animation and sound options, the extra color themes, the hide-pages switches, the extra pop-up positions and the automatic instant replay for games.",
+    ]),
     ("1.3.7", [
         "New: Help, Changelog shows every version. Uses less CPU while hidden in the tray.",
     ]),

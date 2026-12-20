@@ -36,7 +36,6 @@ CODECS = {"h264": "H.264 (plays everywhere)", "hevc": "H.265 / HEVC (smaller fil
 RESOLUTIONS = {"720": (1280, 720), "1080": (1920, 1080), "1440": (2560, 1440), "source": None}
 QUALITY = {"low": 0.6, "medium": 1.0, "high": 2.6}     # instant replay keeps its clip in RAM: bitrate is the cost
 MIN_FREE, STOP_FREE = 1.0, 0.3
-POPUP_POS = ("top-left", "top-right", "bottom-left", "bottom-right")
 GATE_DB = (-70.0, -10.0)
 GAME_NAMES = {"fortniteclient-win64-shipping.exe": "Fortnite", "valorant-win64-shipping.exe": "Valorant",
               "cs2.exe": "CS2", "r5apex.exe": "Apex", "r5apex_dx12.exe": "Apex", "rocketleague.exe": "Rocket League",
@@ -194,9 +193,6 @@ class Clips:
         self._wanted = False                  # replay should be running (set by start, cleared by stop)
         self._pending_names: list[tuple[float, str]] = []     # (requested at, game name) of saves in flight
         self._disk_stop = False
-        self.owned: str | None = None         # auto-replay: the game whose start turned replay on
-        self.games_open: set[str] = set()
-        self._auto_next = 0.0
         self.on_clip = lambda path, kind: None  # UI hook: a clip/recording/screenshot was written
         self._rec: OUT.Recorder | None = None
         self._rec_path: Path | None = None
@@ -256,10 +252,10 @@ class Clips:
                     continue
                 v = round(v, 1)
             if k == "sync_ms": v = max(-1000, min(1000, int(round(float(v) / 10.0) * 10)))
-            if k in ("popup", "tracks", "perf_mode", "mic_muted", "auto_replay", "mic_gate", "mic_denoise", "auto_quality",
+            if k in ("popup", "tracks", "perf_mode", "mic_muted", "mic_gate", "mic_denoise", "auto_quality",
                      "game_audio", "cursor", "replay"):
                 v = bool(v)
-            if k in ("auto_games", "audio_exclude"):
+            if k == "audio_exclude":
                 seen, games = set(), []
                 for e in v if isinstance(v, list) else []:
                     e = clean_exe(e)
@@ -267,7 +263,6 @@ class Clips:
                         seen.add(e.lower())
                         games.append(e)
                 v = games
-            if k == "popup_pos" and v not in POPUP_POS: continue
             if k == "bitrate": v = max(0, min(150, int(v)))
             if k == "monitor": v = max(0, min(5, int(v)))
             if k in ("monitor", "cursor", "capture"):
@@ -275,7 +270,7 @@ class Clips:
             if k in ("mic_volume", "mic_gate", "mic_gate_db", "mic_denoise", "audio_exclude", "game_volume", "game_audio",
                      "mic", "mic_muted", "sync_ms", "cursor", "capture", "monitor"):
                 audio = audio or s.get(k) != v
-            elif k not in ("popup", "folder", "popup_pos", "auto_replay", "auto_games", "replay") and s.get(k) != v:
+            elif k not in ("popup", "folder", "replay") and s.get(k) != v:
                 restart = True
             s[k] = v
         self.store.save()
@@ -465,7 +460,6 @@ class Clips:
         return True, "Instant replay off."
 
     def toggle_replay(self) -> tuple[bool, str]:
-        self.owned = None         # the user took over: auto replay never touches it again
         return self.stop_replay() if self.replay_on else self.start_replay()
 
     def game_name(self) -> str:
@@ -797,33 +791,6 @@ class Clips:
             self.notify(self.stop_record()[1] + " (drive almost full)", "error")
         elif not self.recording:
             self._disk_stop = False
-        if now >= self._auto_next:
-            self._auto_next = now + 2.0
-            self._auto_tick()
-
-    def _auto_tick(self) -> None:
-        s = self.s
-        watch = {str(e).lower() for e in s.get("auto_games") or []} if s.get("auto_replay") else set()
-        if not watch and not self.owned:
-            return
-        now = {n for n in winutil.running_exes() if n in watch} if watch else set()
-        before, self.games_open = self.games_open, now
-        if self.owned:
-            if self.owned not in now:
-                if now:
-                    self.owned = sorted(now)[0]
-                else:
-                    game, self.owned = self.owned, None
-                    if self.replay_on:
-                        self.stop_replay()
-                        self.notify(f"{game} closed: instant replay is off.", "ok")
-        else:
-            started = sorted(now - before)
-            if started and not self.replay_on:
-                ok, msg = self.start_replay()
-                if ok:
-                    self.owned = started[0]
-                self.notify(msg if not ok else f"{started[0]} started: instant replay is on.", "ok" if ok else "error")
 
     def status(self) -> dict:
         return {"replay": self.replay_on or (self._wanted and bool(self._retry_at)), "restarting": bool(self._retry_at),

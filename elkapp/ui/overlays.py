@@ -97,7 +97,7 @@ class ClipToast(QWidget):
         self.hide_timer.stop()
         self.slide.halt()
         self.anim.halt()
-        fx, ms = look["fx_toast"], look.anim(130)
+        fx, ms = "", look.anim(130)
         dy = {"rise": 18, "drop": -18, "bounce": -40}.get(fx, 0)
         if fx not in ("", "left", "right"):
             d = 0

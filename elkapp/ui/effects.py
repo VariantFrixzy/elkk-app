@@ -251,14 +251,14 @@ class Snapshot(QWidget):
 
 
 def page_in(page: QWidget) -> None:
-    kind, ms = look["fx_page"], look.anim(230)
+    kind, ms = "", look.anim(230)
     if ms and kind != "none" and page.isVisible():
         Snapshot(page, kind, ms)
 
 
 def cards_in(cards: list) -> None:
     """Cards of a page fade in one after another."""
-    kind, ms = look["fx_card"], look.anim(260)
+    kind, ms = "", look.anim(260)
     if not ms or kind == "none":
         return
     for i, card in enumerate(cards[:12]):
@@ -295,7 +295,7 @@ class DialogFx(QObject):
 
     def _animate(self, d: QDialog) -> None:
         try:
-            kind, ms = look["fx_popup"], look.anim(170)
+            kind, ms = "", look.anim(170)
             if not ms or kind == "none" or not d.isVisible():
                 return
             end = d.geometry()

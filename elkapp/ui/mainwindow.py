@@ -32,7 +32,7 @@ from .appearance import Customize
 from .clipsui import ClipsPanel
 from .editor import EditorWindow
 from .effects import Background, DialogFx, cards_in, page_in
-from .looks import NAV_PAGES, NOT_HIDEABLE, STUDIO_BLOCKS, look
+from .looks import NAV_PAGES, STUDIO_BLOCKS, look
 from .mixer import Mixer
 from .overlays import ClipToast, Hotbar
 from .preview import Preview
@@ -40,8 +40,6 @@ from .props import PropertiesDialog
 from .settingsui import SettingsDialog
 from .setupui import SetupDialog
 from .autoui import AutoDialog
-from .sounds import sounds
-from .uisounds import UiSounds
 from .widgets import Card, Switch, button, icon, label, logo, paint_icon, refresh_icons, restyle, set_icon
 
 log = logging.getLogger("elkk")
@@ -162,7 +160,6 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self._cpu = CpuMeter()
         self._last_bytes = (0, time.monotonic())
-        self._was_busy = False
         self.video_pending = False      # video settings waiting for outputs to stop
         self.kbps = 0.0
         self.page = "studio"
@@ -171,7 +168,7 @@ class MainWindow(QMainWindow):
         clips.notify = self.notify
         clips.on_clip = self._clip_ready
 
-        self.toast = ClipToast(pos=lambda: clips.s.get("popup_pos"), enabled=lambda: bool(clips.s.get("popup", True)))
+        self.toast = ClipToast(enabled=lambda: bool(clips.s.get("popup", True)))
         self.hotbar = Hotbar(self)
         self.hk = winutil.Hotkeys(lambda name: self.hotkey.emit(name))
         self.hotkey.connect(self._on_hotkey, Qt.QueuedConnection)
@@ -201,14 +198,12 @@ class MainWindow(QMainWindow):
         self._tray()
 
         self.dialog_fx = DialogFx(self._style_window)
-        self.ui_sounds = UiSounds()
         app = QApplication.instance()
         app.installEventFilter(self)
         self._look_timer = QTimer(self)
         self._look_timer.setSingleShot(True)
         self._look_timer.timeout.connect(self.apply_look)
         look.changed.connect(self._look_changed)
-        self._skin = look.skin_now()
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
@@ -216,9 +211,6 @@ class MainWindow(QMainWindow):
         self.slow = QTimer(self)
         self.slow.timeout.connect(self._slow)
         self.slow.start(1000)
-        self.watch = QTimer(self)
-        self.watch.timeout.connect(self._watch_theme)
-        self.watch.start(15000)
         self.apply_hotkeys()
         self.clips_panel.hotkeys_changed.connect(self.apply_hotkeys)
         self.refresh_all()
@@ -247,11 +239,11 @@ class MainWindow(QMainWindow):
         self.search = QLineEdit()
         self.search.setPlaceholderText("Search  (Ctrl K)")
         self.search.returnPressed.connect(lambda: self._search_go(self.search.text()))
-        options = list(dict.fromkeys(o for name, _ in self._search_entries() for o in name.split("|")))
-        found = QCompleter(options, self.search)          # the list that drops down while typing
+        found = QCompleter([], self.search)          # the list that drops down while typing (refilled on each edit: scenes and sources change)
+        self.search.textEdited.connect(lambda _t: found.model().setStringList(self._search_options()))
         found.setFilterMode(Qt.MatchContains)
         found.setCaseSensitivity(Qt.CaseInsensitive)
-        found.setMaxVisibleItems(10)
+        found.setMaxVisibleItems(12)
         found.popup().setObjectName("suggest")
         self.search.setCompleter(found)
         found.activated.connect(lambda t: QTimer.singleShot(0, self, lambda: self._search_go(t)))   # after the box fills
@@ -328,8 +320,6 @@ class MainWindow(QMainWindow):
         slim = bool(look["slim_side"])
         last = None
         for key in self.nav_keys():
-            if key in look["nav_hidden"] and key not in NOT_HIDEABLE:
-                continue
             name, sec = names[key]
             sec = "Pinned" if key in look["nav_pinned"] else sec
             if sec != last and not slim:
@@ -354,8 +344,6 @@ class MainWindow(QMainWindow):
         if animate and key != "studio":
             page_in(page)
             cards_in([c for c in page.findChildren(Card) if c.isVisible()])
-        if animate:
-            sounds.play("nav")
 
     def _search_go(self, text: str) -> None:
         q = text.strip().lower()
@@ -368,23 +356,50 @@ class MainWindow(QMainWindow):
                 return
 
     def _search_entries(self) -> list:
-        out = [(n, self.open_settings if k == "settings" else (lambda k=k: self.go(k))) for k, n, _ in NAV_PAGES]
+        """(names separated by |, what to do). Each name carries where it leads, so the drop-down says what a pick does."""
+        sep = "  ›  "
+
+        def tag(words: str, place: str) -> str:
+            return "|".join(f"{w}{sep}{place}" for w in words.split("|"))
+
+        def settings(row: int):
+            return lambda: self.open_settings(row=row)
+
+        out = [(tag(n, "Page"), self.open_settings if k == "settings" else (lambda k=k: self.go(k))) for k, n, _ in NAV_PAGES]
         for tab, words in (("themes", "Color themes|Accent color|Dark|Light|Logo colors"),
-                           ("schedule", "Day Night theme|Theme while playing"),
                            ("lookfeel", "Font|Corner roundness|Card opacity|App size|Compact|High contrast|Panel style"),
                            ("background", "Background picture|Background video|Blur|Darken"),
                            ("sidebar", "Sidebar pages|Slim sidebar|Sidebar width|Pin|Status card|Search"),
                            ("pages", "Studio page order|Clips page order"),
-                           ("motion", "Animations|Animation speed|Visual effects|Performance mode|Pop-up windows"),
-                           ("sound", "Interface sounds|Volume"),
-                           ("keysounds", "Shortcut sounds"),
-                           ("music", "Music|Sound library"),
+                           ("motion", "Visual effects|Performance mode"),
                            ("share", "Share|Export|Import from a friend")):
-            out.append((words, lambda t=tab: (self.go("customize"), self.customize.open_tab(t))))
-        out += [("Record|Recording", lambda: self.go("studio")), ("Stream|Go live|TikTok|Twitch|YouTube", self.open_settings),
-                ("Instant replay|Clips|Screenshot", lambda: self.go("clips")), ("Hotkeys|Shortcuts|Resolution|Microphone", lambda: self.go("clipsetup")),
-                ("Performance stats|CPU|FPS", self.show_stats)]
+            out.append((tag(words, "Customize"), lambda t=tab: (self.go("customize"), self.customize.open_tab(t))))
+        out += [(tag("Start with Windows|Minimize to tray|Close button|Hotkeys|Shortcuts|Advanced|Process priority|Color format", "Settings"), settings(0)),
+                (tag("Stream key|Stream service|TikTok LIVE|Twitch|YouTube|Kick|Custom RTMP", "Settings"), settings(1)),
+                (tag("Recording folder|File format|Recording quality|Encoder|Bitrate|Replay buffer|Output", "Settings"), settings(2)),
+                (tag("Resolution|Frame rate|FPS|Scaling|Microphone|Desktop audio|Audio devices|Sample rate|Audio tracks", "Settings"), settings(3)),
+                (tag("Elkk's App Settings|Shared look", "Settings"), settings(4)),
+                (tag("Record|Recording|Scenes|Sources|Preview", "Studio"), lambda: self.go("studio")),
+                (tag("Instant replay|Clips|Screenshot|Clip library|Trim|GIF|Thumbnail", "Clips"), lambda: self.go("clips")),
+                (tag("Clip hotkey|Replay length|Clip folder|Clip quality", "Clip setup"), lambda: self.go("clipsetup")),
+                (tag("Performance stats|CPU|FPS|Dropped frames", "Tools"), self.show_stats),
+                (tag("Auto settings|Best quality for my PC", "Tools"), self.open_auto),
+                (tag("Install export tools", "Tools"), lambda: self.clips.install_tools()),
+                (tag("Tutorial|Show me around|Help", "Help"), self.show_tutorial),
+                (tag("Changelog|What is new", "Help"), self.show_changelog),
+                (tag("Keyboard shortcuts|Editing shortcuts", "Help"), self.show_shortcuts),
+                (tag("Open the log file|Log", "Help"), self._open_log),
+                (tag("Check for updates|Update", "Help"), lambda: self.check_updates(True))]
+        for i in range(self.scene_list.count()):                    # the scenes and sources that exist right now
+            name = self.scene_list.item(i).text()
+            out.append((tag("Scene: " + name, "Switch scene"), lambda n=name: (self.go("studio"), self.set_scene(n))))
+        for i in range(self.tree.topLevelItemCount()):
+            it = self.tree.topLevelItem(i)
+            out.append((tag("Source: " + it.text(0), "Select source"), lambda it=it: (self.go("studio"), self.tree.setCurrentItem(it))))
         return out
+
+    def _search_options(self) -> list[str]:
+        return list(dict.fromkeys(o for name, _ in self._search_entries() for o in name.split("|")))
 
     # ================================================================ studio page
     def _studio_page(self) -> QWidget:
@@ -560,7 +575,7 @@ class MainWindow(QMainWindow):
         self.history = History(self.E)
         self.edit_prev.edited.connect(self.checkpoint)
         self.history_timer = QTimer(self)           # catches every other change: eye, lock, order, menus
-        self.history_timer.timeout.connect(self.checkpoint)
+        self.history_timer.timeout.connect(self._history_tick)
         self.history_timer.start(400)
         e = menu.addMenu("Edit")
         for text, fn, keys in (("Undo", self.undo, ("Ctrl+Z",)), ("Redo", self.redo, ("Ctrl+Y", "Ctrl+Shift+Z")),
@@ -654,6 +669,11 @@ class MainWindow(QMainWindow):
             webbrowser.open(url)
 
     # ---------------- undo / redo, copy / paste
+    def _history_tick(self) -> None:
+        """The 400 ms timer: nobody can edit the scene while the window is hidden or minimized, so skip the snapshot then."""
+        if self.isVisible() and not (self.windowState() & Qt.WindowMinimized):
+            self.checkpoint()
+
     def checkpoint(self) -> None:
         """Remember what the scene looks like now; a change since last time becomes one undo step."""
         if QApplication.activeModalWidget() or self.edit_prev._drag:
@@ -709,75 +729,29 @@ class MainWindow(QMainWindow):
             self.remove_items()
 
     def show_tutorial(self) -> None:
-        steps = (
-            ("The Studio page", "This is the main page. The big <b>preview</b> shows exactly what viewers or your recording will see. Under it are the <b>Record</b>, <b>Stream</b> and <b>Replay</b> buttons. On the side you find three boxes: <b>Scenes</b>, <b>Sources</b> and the <b>audio mixer</b>."),
-            ("Scenes", "A scene is one layout, for example <i>Gameplay</i> or <i>Just chatting</i>. Make as many as you like with the <b>+</b> in the Scenes box, and click one to switch to it. Switching scenes while live changes what viewers see right away."),
-            ("Sources", "Sources are the things inside a scene. Press <b>+</b> in Sources and choose: <b>Game capture</b> (best for games), <b>Display capture</b> (your whole screen), <b>Window capture</b> (one app), <b>Webcam</b>, <b>Image</b>, <b>Text</b>, <b>Microphone</b> or <b>Desktop audio</b>. Drag a source in the preview to move it, drag a corner to resize it, hold Alt and drag a handle to crop."),
-            ("The audio mixer", "Every sound source has a bar and a slider. Speak or play a game: the bar should move. Drag the slider to change the volume. Press the speaker to mute. If your voice is quiet or too loud here, fix it here before you record. <b>Advanced audio</b> (in the menu) has more controls."),
-            ("Record", "Press <b>Record</b> to start and press it again to stop. The red timer shows the length. Recordings are saved in your Videos folder. Change the folder, the quality and the file format in <b>Settings</b>."),
-            ("Stream", "Open <b>Settings</b> and connect your stream service, or paste a stream key. Then press <b>Stream</b> on the Studio page. The button shows <b>LIVE</b> while you are on air. Press it again to stop. TikTok LIVE has its own short steps on the Settings page."),
-            ("Instant replay and clips", "Open <b>Clips</b>. Turn on the <b>instant replay</b>. Elkk Studio now keeps the last seconds of your game in memory. When something great happens, press your clip hotkey and those seconds are saved as a clip. Clips are named after the game and the time."),
-            ("Your clips library", "The Clips page lists every clip. Click one to play it. You can <b>trim</b> it, export a <b>GIF</b>, make a <b>thumbnail</b> and open the folder. If trimming or GIF export asks for tools, use <b>Tools, Install export tools</b> once."),
-            ("Clip setup", "<b>Clip setup</b> chooses the replay length, the video quality, the hotkey and the folder clips are saved in. A longer replay uses more memory."),
-            ("Auto settings", "<b>Tools, Auto settings</b> tests your PC and your internet and picks the best quality for you. Use it when your game stutters while you record or stream."),
-            ("Customize", "<b>Customize</b> changes colors, the logo and the skin, and lets you hide pages and blocks you do not use."),
-            ("Updates, help and problems", "<b>Updates</b> shows the newest version. <b>Help, Keyboard shortcuts</b> lists editing shortcuts. If something goes wrong, <b>Open the log file</b> (in the menu) shows what happened."),
-        )
-        slides = [("Welcome to Elkk Studio", "This short tutorial goes through every part of the app, one slide at a time. Use Next and Back.")]
-        slides += list(steps)
-        slides.append(("You are ready", "That is everything. Open this tutorial again any time from <b>Help, Tutorial</b>."))
-        pics = {"Welcome to Elkk Studio": "studio-main", "The Studio page": "studio-main", "Scenes": "studio-main", "Sources": "studio-main",
-                "The audio mixer": "studio-main", "Record": "studio-main", "Stream": "studio-settings",
-                "Instant replay and clips": "studio-clips", "Your clips library": "studio-clips", "Clip setup": "studio-clipsetup",
-                "Customize": "studio-customize"}
-        base = Path(sys.executable).parent / "tutorial" if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[2] / "assets" / "tutorial"
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Tutorial: how Elkk Studio works")
-        dlg.resize(680, 700)
-        lay = QVBoxLayout(dlg)
-        dlg.setStyleSheet("QDialog{background:rgba(8,9,11,238);border:1px solid rgba(255,255,255,45);border-radius:22px} QTextBrowser{background:transparent;color:#e8ece9} QLabel{color:#e8ece9}")
-        dlg.setWindowOpacity(0.97)
-        count, title, body, pic = QLabel(), QLabel(), QTextBrowser(), QLabel()
-        pic.setAlignment(Qt.AlignCenter)
-        title.setStyleSheet("font-size:20px;font-weight:600")
-        body.setFrameShape(QFrame.NoFrame)
-        body.setMinimumHeight(190)
-        for w in (count, title, pic, body):
-            lay.addWidget(w)
-        row = QHBoxLayout()
-        back, nxt, skip = QPushButton("Back"), QPushButton("Next"), QPushButton("Skip")
-        row.addWidget(back)
-        row.addStretch(1)
-        row.addWidget(skip)
-        row.addWidget(nxt)
-        lay.addLayout(row)
-        pos = [0]
-
-        def draw() -> None:
-            t, d = slides[pos[0]]
-            count.setText(f"Step {pos[0] + 1} of {len(slides)}")
-            title.setText(t)
-            body.setHtml(f"<p style='font-size:15px;line-height:150%'>{d}</p>")
-            img = QPixmap(str(base / f"{pics.get(t, '')}.png"))
-            pic.setVisible(not img.isNull())
-            if not img.isNull():
-                pic.setPixmap(img.scaledToWidth(500, Qt.SmoothTransformation))
-            back.setEnabled(pos[0] > 0)
-            nxt.setText("Done" if pos[0] == len(slides) - 1 else "Next")
-            skip.setVisible(pos[0] < len(slides) - 1)
-
-        def step(delta: int) -> None:
-            if delta > 0 and pos[0] == len(slides) - 1:
-                dlg.accept()
-                return
-            pos[0] = max(0, min(len(slides) - 1, pos[0] + delta))
-            draw()
-
-        skip.clicked.connect(dlg.accept)
-        back.clicked.connect(lambda: step(-1))
-        nxt.clicked.connect(lambda: step(1))
-        draw()
-        dlg.exec()
+        """The "Show me around" tour: lights up the real controls one at a time (ui/tour.py)."""
+        from .tour import Step, Tour
+        if getattr(self, "_tour", None) is not None:
+            return
+        nav = lambda k: (lambda: self.nav_buttons.get(k))      # noqa: E731
+        steps = [
+            Step("Welcome to Elkk Studio", "Record, stream and save your best moments. This quick tour shows where everything is and takes about a minute. You can replay it any time from <b>Help, Tutorial</b>.", "studio"),
+            Step("The sidebar", "This is how you move around: Studio, Clips, Clip setup, Customize, Updates and Settings. The search box (Ctrl+K) jumps to any page or setting by name.", target=lambda: self.findChild(QFrame, "side"), need=True),
+            Step("The preview", "This is exactly what viewers or your recording will see. Drag a source in it to move it, drag a corner to resize it, and hold Alt while dragging a handle to crop.", "studio", lambda: self.block_widgets["preview"], True),
+            Step("Record, stream and replay", "<b>Start recording</b> saves to your Videos folder (press it again to stop). <b>Go live</b> sends the picture to your stream service. <b>Replay buffer</b> keeps the last seconds so <b>Save replay</b> can keep a great moment.", "studio", lambda: self.btn_rec.parentWidget(), True),
+            Step("Scenes", "A scene is one layout, for example <i>Gameplay</i> or <i>Just chatting</i>. Add one with <b>+</b> and click a scene to switch to it. Switching while live changes what viewers see right away.", "studio", lambda: self.scene_list.parentWidget(), True),
+            Step("Sources", "Sources are the things inside a scene. Press <b>+</b> and choose <b>Game capture</b> (best for games), <b>Display capture</b>, <b>Window capture</b>, <b>Webcam</b>, <b>Image</b>, <b>Text</b>, <b>Microphone</b> or <b>Desktop audio</b>.", "studio", lambda: self.tree.parentWidget(), True),
+            Step("The audio mixer", "Every sound source has a bar and a slider. Speak or play a game: the bar should move. Drag the slider to change the volume and press the speaker to mute. Fix a quiet or loud voice here before you record.", "studio", lambda: self.mixer.parentWidget(), True),
+            Step("Go live", "Open <b>Settings</b> and connect your stream service, or paste a stream key. Then press <b>Go live</b>. The button shows <b>LIVE</b> while you are on air, and pressing it again stops. TikTok LIVE has its own short steps on the Settings page.", "studio", lambda: self.btn_stream, True),
+            Step("Clips", "Turn on the <b>instant replay</b> and Elkk Studio keeps the last seconds of your game in memory. When something great happens, press your clip hotkey and those seconds are saved as a clip named after the game and the time. Click a clip in the library to play, trim it, export a GIF or make a thumbnail.", "clips", nav("clips"), True),
+            Step("Clip setup", "Chooses the replay length, the video quality, the hotkey and the folder clips are saved in. A longer replay uses more memory.", "clipsetup", nav("clipsetup"), True),
+            Step("Customize", "Colors, the logo, the background, the sidebar and the page order.", "customize", nav("customize"), True),
+            Step("Updates", "Shows the newest version and lets you install it.", "updates", nav("updates"), True),
+            Step("Settings", "Recording folder, quality and format, stream service, hotkeys and more. <b>Tools, Auto settings</b> in the menu tests your PC and internet and picks the best quality for you if your game stutters while you record.", None, nav("settings"), True),
+            Step("You are all set", "If something goes wrong, <b>Open the log file</b> (in the menu) shows what happened. Have fun.", "studio"),
+        ]
+        self._tour = Tour(self, steps, on_end=lambda: (setattr(self, "_tour", None), self.go("studio", animate=False)))
+        self._tour.start()
 
     def show_shortcuts(self) -> None:
         rows = (("Undo / redo", "Ctrl+Z / Ctrl+Y"), ("Copy / paste", "Ctrl+C / Ctrl+V"), ("Paste a duplicate", "Ctrl+Shift+V"),
@@ -844,7 +818,6 @@ class MainWindow(QMainWindow):
         log.info("[%s] %s", kind, msg)
         if not self.toast.show_msg("error" if kind == "error" else "clip", "Elkk Studio", msg, kind == "error"):
             self.tray.showMessage(APP_NAME, msg, QSystemTrayIcon.Warning if kind == "error" else QSystemTrayIcon.Information, 4000)
-        sounds.play("error" if kind == "error" else "notify")
 
     # ================================================================ updates
     def _updates_page(self) -> QWidget:
@@ -1065,13 +1038,6 @@ class MainWindow(QMainWindow):
 
     # ================================================================ look
     def _look_changed(self, key: str) -> None:
-        if key.startswith(("fx_", "sound", "hotkey_sounds", "day_", "night_")) and key not in ("day_skin", "night_skin"):
-            return
-        if key in ("music_file", "bg_music", "music_volume"):
-            sounds.music(self.isVisible())
-            return
-        if key == "performance_mode":
-            sounds.music(self.isVisible())
         self._look_timer.start(60)      # sliders send many changes: apply once
 
     def apply_look(self) -> None:
@@ -1081,7 +1047,6 @@ class MainWindow(QMainWindow):
             looks.apply(app)
         finally:
             app.installEventFilter(self)
-        self._skin = look.skin_now()
         c = look.colors()
         slim = bool(look["slim_side"])
         self.side.setFixedWidth(look.s(64 if slim else int(look["ui_side"])))
@@ -1113,20 +1078,10 @@ class MainWindow(QMainWindow):
         bg = QColor(c["panel"])
         for p in (self.edit_prev, self.prog_prev):
             p.set_background(bg.red(), bg.green(), bg.blue())
-        sounds.music(self.isVisible())
 
     def _style_window(self, w) -> None:
         c = look.colors()
         winutil.style_titlebar(int(w.winId()), c["base"] == "dark", c["side"] if w is self else c["bg"], c["text"])
-
-    def _watch_theme(self) -> None:
-        if look["game_skin"]:
-            games = {g.lower() for g in self.clips.s.get("auto_games", [])}
-            look.playing = bool(games & {n.lower() for n in winutil.running_exes()})
-        else:
-            look.playing = False
-        if look.skin_now() != self._skin:
-            self.apply_look()
 
     def set_perf_mode(self, on: bool) -> None:
         self.clips.update({"perf_mode": on})
@@ -1135,7 +1090,6 @@ class MainWindow(QMainWindow):
     def eventFilter(self, obj, e) -> bool:
         if e.type() == QEvent.Show:         # sees every event in the app: keep the common path short
             self.dialog_fx.eventFilter(obj, e)
-        self.ui_sounds.event(obj, e)
         return False
 
     # ================================================================ refresh helpers
@@ -1706,7 +1660,6 @@ class MainWindow(QMainWindow):
         kind, _, act = name.partition(":")
         if kind == "clip":
             self.do_action(act)
-            sounds.shortcut(act)
             return
         c = self.core
         {"stream": self.toggle_stream, "record": self.toggle_record, "replay_toggle": self.toggle_replay_basic,
@@ -1743,14 +1696,9 @@ class MainWindow(QMainWindow):
         shown = not (self.windowState() & Qt.WindowMinimized) and self.isVisible()
         self._set_preview_on(shown and self.page == "studio" and self.prev_act.isChecked())
         self.root.set_active(shown)
-        look.busy = bool(c.recording or c.streaming or c.replay_on)
-        if look.busy and not self._was_busy and look["sounds"] and not look["performance_mode"]:
-            sounds.play("apply", force=True)        # the one sound "silent while recording" lets through
-        self._was_busy = look.busy
         if self.video_pending and self.core.apply_video_settings():
             self.video_pending = False
             self.notify("Video settings applied.")
-        sounds.music(shown)
         self.timer.setInterval(100 if shown else 500)           # hidden: check engine events less often
         self.slow.setInterval(1000 if shown else 3000)      # in the tray nobody sees the status bar: tick less, draw nothing
         if not shown:
@@ -2072,11 +2020,9 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         app.removeEventFilter(self)
         app.removeEventFilter(self.dialog_fx)
-        self.watch.stop()
         self._look_timer.stop()
         look.changed.disconnect(self._look_changed)
         self.stats.close()
-        sounds.music(False)
         log.info("close: self.timer.stop()")
         self.timer.stop()
         self.slow.stop()

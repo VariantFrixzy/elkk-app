@@ -1,4 +1,4 @@
-"""Customize page: every appearance, motion, sound and layout option (the same set as ELKK Tweaks)."""
+"""Customize page: appearance and layout options (the same set as ELKK Tweaks)."""
 from __future__ import annotations
 
 import json
@@ -13,14 +13,12 @@ from PySide6.QtWidgets import (QApplication, QColorDialog, QComboBox, QFileDialo
 
 from .effects import IMAGE_EXT, VIDEO_EXT, page_in
 from . import importers
-from .looks import (ACCENTS, CLIPS_BLOCKS, DEFAULTS, FX, FX_PARTS, LOGO_PARTS, NAV_PAGES, NOT_HIDEABLE,
-                    PC_FONTS, SKINS, STUDIO_BLOCKS, look, mix)
-from .sounds import AUDIO_EXT, SLOTS, STYLES, sounds
+from .looks import ACCENTS, CLIPS_BLOCKS, DEFAULTS, LOGO_PARTS, NAV_PAGES, PC_FONTS, STUDIO_BLOCKS, look
 from .widgets import Card, Page, Switch, button, label, row, slider
 
-LIMITS = {"bg": 80, "font": 10, "music": 30, "sound": 5}     # MB
+LIMITS = {"bg": 80, "font": 10}     # MB
 APPEARANCE_KEYS = list(DEFAULTS)
-FILE_KEYS = ("bg_file", "own_font", "music_file")
+FILE_KEYS = ("bg_file", "own_font")
 
 
 def combo(items, current, on, width: int = 190) -> QComboBox:
@@ -59,14 +57,12 @@ class Swatch(QPushButton):
 
 class Customize(Page):
     # main tab -> its sub-tabs. Each sub-tab is built by the method of the same name with "_" in front.
-    TABS = [("Style", [("themes", "Colors"), ("schedule", "Auto themes"), ("lookfeel", "Look"), ("background", "Background")]),
+    TABS = [("Style", [("themes", "Colors"), ("lookfeel", "Look"), ("background", "Background")]),
             ("Layout", [("sidebar", "Sidebar"), ("pages", "Page order")]),
-            ("Animations", [("motion", "Animations")]),
-            ("Sounds", [("sound", "Interface"), ("keysounds", "Shortcut sounds"), ("music", "Music && library")]),
             ("Import && share", [("share", "Import && share")])]
 
     def __init__(self, win) -> None:
-        super().__init__("Customize", "Make Elkk Studio look, move and sound the way you like.")
+        super().__init__("Customize", "Make Elkk Studio and look the way you like.")
         self.win = win
         self._last: dict[int, int] = {}         # main tab -> the sub-tab last open there
         self.tabs, self.subs = QTabBar(), QTabBar()
@@ -159,31 +155,14 @@ class Customize(Page):
 
     # ================================================================ themes
     def _themes(self):
-        a = Card("Color themes")
-        grid = QGridLayout()
-        grid.setSpacing(look.s(8))
-        now = look["skin"]
-        skins = [("none", "Default", "#161b1a", "#1e2524", look["accent"])] + [(k, s[0], s[2], s[3], s[4]) for k, s in SKINS.items()]
-        for i, (k, name, bg, panel, acc) in enumerate(skins):
-            box = QVBoxLayout()
-            box.setSpacing(2)
-            css = f"qlineargradient(x1:0,y1:0,x2:1,y2:0,stop:0 {bg},stop:.33 {bg},stop:.34 {panel},stop:.66 {panel},stop:.67 {acc},stop:1 {acc})"
-            b = Swatch(css, " ", now == k, lambda k=k: self._set("skin", k, True), 34)
-            b.setFixedWidth(look.s(96))
-            b.setToolTip(name)
-            box.addWidget(b, 0, Qt.AlignHCenter)
-            box.addWidget(label(name, "dim"), 0, Qt.AlignHCenter)
-            grid.addLayout(box, i // 5, i % 5)
-        a.body.addLayout(grid)
-
         b = Card("Theme")
-        b.body.addWidget(row("Dark or light", "Used by the Default color theme.",
+        b.body.addWidget(row("Dark or light", "",
                              combo([("dark", "Dark"), ("light", "Light"), ("system", "Match Windows")], look["theme"],
                                    lambda v: self._set("theme", v, True))))
         sw = QHBoxLayout()
         sw.setSpacing(look.s(8))
         for name, col in ACCENTS:
-            s = Swatch(col, "", look["accent"].lower() == col and now == "none", lambda col=col: self._accent(col))
+            s = Swatch(col, "", look["accent"].lower() == col, lambda col=col: self._accent(col))
             s.setToolTip(name)
             sw.addWidget(s)
         sw.addWidget(button("Custom", kind="", on=lambda: self._color(look["accent"], self._accent)))
@@ -195,20 +174,9 @@ class Customize(Page):
                                                    lambda part=part: self._color(look.logo_color(part), lambda c, p=part: self._logo(p, c)))))
         lg.body.addWidget(row("Original colors", "Follow the theme again.", button("Reset", on=lambda: self._set("logo", {}, True))))
 
-        return [a, b, lg]
-
-    def _schedule(self):
-        t = Card("Theme by time or game")
-        choices = [("none", "Default")] + [(k, s[0]) for k, s in SKINS.items()]
-        t.body.addWidget(row("Day and night themes", "Day is 7 AM to 7 PM.", switch("theme_schedule")))
-        t.body.addWidget(row("Day theme", "", combo(choices, look["day_skin"], lambda v: self._set("day_skin", v))))
-        t.body.addWidget(row("Night theme", "", combo(choices, look["night_skin"], lambda v: self._set("night_skin", v))))
-        t.body.addWidget(row("Theme while playing", "When a game on your auto replay list is open.",
-                             combo([("", "Don't change")] + choices[1:], look["game_skin"], lambda v: self._set("game_skin", v))))
-        return [t]
+        return [b, lg]
 
     def _accent(self, col: str) -> None:
-        look.set("skin", "none")
         self._set("accent", col, True)
 
     def _logo(self, part: str, col: str) -> None:
@@ -240,6 +208,10 @@ class Customize(Page):
                                                    look["ui_scale"], lambda v: self._set("ui_scale", v, True))))
         a.body.addWidget(row("Compact layout", "", switch("compact")))
         a.body.addWidget(row("High contrast", "", switch("high_contrast")))
+        a.body.addWidget(row("Animations", "", switch("animations")))
+        a.body.addWidget(row("Visual effects", "Hover glow and soft highlights.", switch("effects")))
+        a.body.addWidget(row("Performance mode", "Turns off animations and the background, and records game-first. The snappiest setting.",
+                             switch("performance_mode", self.win.set_perf_mode)))
         a.body.addWidget(row("Reset look", "Theme, fonts and layout go back to how they came.",
                              button("Reset", on=self._reset_look)))
         return [a]
@@ -251,7 +223,7 @@ class Customize(Page):
             self._set("ui_font", "custom", True)
 
     def _reset_look(self) -> None:
-        look.reset([k for k in DEFAULTS if k not in FILE_KEYS + ("sound_presets", "sound_own", "sound_map")])
+        look.reset([k for k in DEFAULTS if k not in FILE_KEYS])
         self.redraw()
 
     # ================================================================ layout
@@ -264,9 +236,9 @@ class Customize(Page):
         a.body.addWidget(row("Sidebar width", "", slider(look["ui_side"], 180, 300, 4, lambda x: self._set("ui_side", x),
                                                          lambda x: f"{x:g}")[0]))
 
-        b = Card("Sidebar pages", "Show, hide, pin and reorder. You can also drag a page in the sidebar.")
+        b = Card("Sidebar pages", "Pin and reorder. You can also drag a page in the sidebar.")
         names = {k: n for k, n, _ in NAV_PAGES}
-        pins, hidden = look["nav_pinned"], look["nav_hidden"]
+        pins = look["nav_pinned"]
         for key in self.win.nav_keys():
             h = QHBoxLayout()
             h.setSpacing(look.s(6))
@@ -274,9 +246,6 @@ class Customize(Page):
                                on=lambda key=key: self._toggle("nav_pinned", key)))
             h.addWidget(button("", "up", "ghost", lambda key=key: self._move_nav(key, -1), "Move up"))
             h.addWidget(button("", "down", "ghost", lambda key=key: self._move_nav(key, 1), "Move down"))
-            sw = Switch(key not in hidden, lambda on, key=key: self._toggle("nav_hidden", key))
-            sw.setEnabled(key not in NOT_HIDEABLE)
-            h.addWidget(sw)
             b.body.addWidget(row(names[key], "", h))
 
         return [a, b]
@@ -356,145 +325,11 @@ class Customize(Page):
         if name:
             self._set("bg_file", name, True)
 
-    # ================================================================ motion
-    def _motion(self):
-        a = Card("Feel")
-        a.body.addWidget(row("Animations", "", switch("animations")))
-        a.body.addWidget(row("Animation speed", "", slider(look["anim_speed"], .5, 2, .25, lambda x: self._set("anim_speed", x),
-                                                           lambda x: f"{x:g}x")[0]))
-        a.body.addWidget(row("Visual effects", "Hover glow and soft highlights.", switch("effects")))
-        a.body.addWidget(row("Performance mode", "Turns off animations, sounds, music and the background, and records game-first. The snappiest setting.",
-                             switch("performance_mode", self.win.set_perf_mode)))
-        b = Card("How things appear")
-        for key, name, sub in FX_PARTS:
-            b.body.addWidget(row(name, sub, combo(FX, look[key], lambda v, key=key: self._fx(key, v))))
-        return [a, b]
-
-    def _fx(self, key: str, v: str) -> None:
-        look.set(key, v)
-        if key == "fx_page":
-            page_in(self.host)
-        elif key == "fx_card":
-            self.redraw()
-        elif key == "fx_toast":
-            self.win.toast.show_msg("clip", "Notification", "This is how they appear.")
-        elif key == "fx_popup":
-            QMessageBox.information(self, "Pop-up window", "This is how pop-up windows appear.")
-
-    # ================================================================ sounds
-    def _sound(self):
-        a = Card("Sounds", "Off by default: desktop sound is recorded, so app noises can end up in your videos.")
-        a.body.addWidget(row("Interface sounds", "", switch("sounds", lambda on: on and sounds.play("on", True))))
-        a.body.addWidget(row("Volume", "", slider(look["sound_volume"], 0, 1, .05, lambda x: self._set("sound_volume", x), pct)[0]))
-        a.body.addWidget(row("Silent while recording", "No interface sounds or music while you record or stream. Only the start sound plays.", switch("sound_quiet_rec")))
-        a.body.addWidget(row("Style", "", combo(STYLES, look["sound_pack"], self._style)))
-
-        b = Card("Sound for each action")
-        choices = sounds.choices()
-        for slot, name in SLOTS:
-            h = QHBoxLayout()
-            own = look["sound_own"].get(slot)
-            opts = [("", "Style default")] + ([("file", "My own file")] if own else []) + choices
-            h.addWidget(combo(opts, "file" if own else look["sound_map"].get(slot, ""), lambda v, s=slot: self._map(s, v), 210))
-            h.addWidget(button("Play", kind="ghost", on=lambda s=slot: sounds.play(s, True)))
-            h.addWidget(button("My file", kind="ghost", on=lambda s=slot: self._own_sound(s)))
-            b.body.addWidget(row(name, "", h))
-
-        return [a, b]
-
-    def _keysounds(self):
-        choices = sounds.choices()
-        c = Card("Shortcut sounds", "A sound when a keyboard shortcut works, so you know without looking.")
-        opts = [("", "None")] + choices
-        for key, name in (("save", "Save clip"), ("record", "Start / stop recording"), ("screenshot", "Screenshot"),
-                          ("replay", "Instant replay on / off"), ("mic_mute", "Mute microphone")):
-            c.body.addWidget(row(name, "", combo(opts, look["hotkey_sounds"].get(key, ""), lambda v, k=key: self._hk_sound(k, v), 210)))
-
-        return [c]
-
-    def _music(self):
-        d = Card("Sound library", "Add your own sound files or a zip of them (up to 5 MB each). Folders in a zip become categories.")
-        h = QHBoxLayout()
-        h.addWidget(button("Add sounds", "plus", "primary", self._lib_add))
-        h.addWidget(button("Save current sounds as a preset", on=self._preset_save))
-        h.addStretch()
-        d.body.addLayout(h)
-        for i, p in enumerate(look["sound_presets"]):
-            h = QHBoxLayout()
-            h.addWidget(button("Use", on=lambda p=p: self._preset_use(p)))
-            h.addWidget(button("Delete", kind="ghost", on=lambda i=i: self._preset_delete(i)))
-            d.body.addWidget(row(str(p.get("name", "Preset")), "Preset", h))
-        for cat, files in sounds.library().items():
-            d.body.addWidget(row(cat, f"{len(files)} sound(s)", button("Remove", kind="ghost", on=lambda cat=cat: self._lib_remove(cat))))
-
-        e = Card("Background music", "Your own audio on repeat. Never heard while the window is hidden.")
-        e.body.addWidget(row("Play music", "", switch("bg_music")))
-        e.body.addWidget(row("Music file", "Chosen" if look["music_file"] else "None yet", button("Choose file", "folder", on=self._pick_music)))
-        e.body.addWidget(row("Music volume", "", slider(look["music_volume"], 0, 1, .05, lambda x: self._set("music_volume", x), pct)[0]))
-        return [e, d]
-
-    def _style(self, v: str) -> None:
-        look.set("sound_pack", v)
-        sounds.play("apply", True)
-
-    def _map(self, slot: str, v: str) -> None:
-        if v == "file":
-            return
-        own = {k: x for k, x in look["sound_own"].items() if k != slot}
-        m = {k: x for k, x in look["sound_map"].items() if k != slot}
-        if v:
-            m[slot] = v
-        look.set("sound_own", own)
-        look.set("sound_map", m)
-        sounds.play(slot, True)
-
-    def _hk_sound(self, key: str, v: str) -> None:
-        look.set("hotkey_sounds", {**look["hotkey_sounds"], key: v})
-        sounds.shortcut(key)
-
-    def _own_sound(self, slot: str) -> None:
-        name = self._pick("sound", "Choose a sound", AUDIO_EXT)
-        if name:
-            self._set("sound_own", {**look["sound_own"], slot: name}, True)
-            sounds.play(slot, True)
-
-    def _lib_add(self) -> None:
-        paths, _ = QFileDialog.getOpenFileNames(self, "Add sounds", "", f"Sounds or zip (*.zip {' '.join('*' + e for e in AUDIO_EXT)})")
-        if paths:
-            added, skipped = sounds.add(paths)
-            self.win.notify(f"Added {added} sound(s)." + (f" {skipped} skipped (too big or not a sound)." if skipped else ""))
-            self.redraw()
-
-    def _lib_remove(self, cat: str) -> None:
-        if QMessageBox.question(self, "Remove category", f"Remove the copies of the sounds in '{cat}'? Your original files stay.") == QMessageBox.Yes:
-            sounds.remove_category(cat)
-            self.redraw()
-
-    def _preset_save(self) -> None:
-        name, ok = QInputDialog.getText(self, "Sound preset", "Preset name:")
-        if ok and name.strip():
-            keep = [p for p in look["sound_presets"] if p.get("name") != name.strip()]
-            self._set("sound_presets", (keep + [{"name": name.strip(), "pack": look["sound_pack"], "map": dict(look["sound_map"])}])[-30:], True)
-
-    def _preset_use(self, p: dict) -> None:
-        look.set("sound_pack", p.get("pack", "soft"))
-        self._set("sound_map", dict(p.get("map", {})), True)
-        sounds.play("apply", True)
-
-    def _preset_delete(self, i: int) -> None:
-        self._set("sound_presets", [p for n, p in enumerate(look["sound_presets"]) if n != i], True)
-
-    def _pick_music(self) -> None:
-        name = self._pick("music", "Choose music", AUDIO_EXT)
-        if name:
-            look.set("music_file", name)
-            self._set("bg_music", True, True)
-
     # ================================================================ share
     def _share(self):
         b = Card("Bring your settings over", "From another app on this PC. Its own settings are only read, never changed.")
         for name, sub, there, run in (
-                ("ELKK Tweaks", "Colors, layout, background, font, music and sounds.",
+                ("ELKK Tweaks", "Colors, layout, background and font.",
                  (importers.tweaks_dir() / "ui.json").is_file(), self._from_tweaks),
                 ("OBS Studio", "Scenes, sources, video, output, stream and shortcuts.",
                  (importers.obs_dir() / "basic").is_dir(), lambda: self._from_app("obs")),
@@ -505,16 +340,16 @@ class Customize(Page):
             b.body.addWidget(row(name, sub if there else "Not found on this PC.", go))
         a = Card("Share with a friend", "Saves a small file. Your stream key, clips and folders are never in it.")
         for kind, name, sub in (("setup", "Everything", "Appearance and clip settings together."),
-                                ("appearance", "App appearance", "Theme, colors, layout and motion."),
+                                ("appearance", "App appearance", "Theme, colors and layout."),
                                 ("settings", "Clip settings", "Replay length, quality, sound and shortcuts.")):
             a.body.addWidget(row(name, sub, button("Save file", "save", on=lambda k=kind: self._export(k))))
         a.body.addWidget(row("Use a friend's file", "An Elkk Studio file, or a shared ELKK Tweaks .zip.",
                              button("Choose file", "folder", on=self._import)))
-        a.body.addWidget(label("Your own background, font and sounds stay on this PC and are not shared.", "dim", wrap=True))
+        a.body.addWidget(label("Your own background and font stay on this PC and are not shared.", "dim", wrap=True))
         return [b, a]
 
     def _from_tweaks(self) -> None:
-        if QMessageBox.question(self, "ELKK Tweaks", "Use your ELKK Tweaks colors, layout and sounds here? "
+        if QMessageBox.question(self, "ELKK Tweaks", "Use your ELKK Tweaks colors and layout here? "
                                 "This replaces the look you have now.") != QMessageBox.Yes:
             return
         self._tell("ELKK Tweaks", importers.from_tweaks)
@@ -540,7 +375,7 @@ class Customize(Page):
         QMessageBox.information(self, title, said)
         self.redraw()
 
-    PRIVATE_CLIP_KEYS = ("folder", "mic", "monitor", "auto_games")
+    PRIVATE_CLIP_KEYS = ("folder", "mic", "monitor")
 
     def _export(self, kind: str) -> None:
         p, _ = QFileDialog.getSaveFileName(self, "Save file", f"elkk-{kind}.json", "Elkk Studio file (*.json)")
@@ -548,7 +383,7 @@ class Customize(Page):
             return
         data: dict = {"elkk_app": 1}
         if kind in ("setup", "appearance"):
-            data["appearance"] = {k: look[k] for k in APPEARANCE_KEYS if k not in FILE_KEYS + ("sound_own",)}
+            data["appearance"] = {k: look[k] for k in APPEARANCE_KEYS if k not in FILE_KEYS}
         if kind in ("setup", "settings"):
             data["clips"] = {k: v for k, v in self.win.clips.s.items() if k not in self.PRIVATE_CLIP_KEYS}
         Path(p).write_text(json.dumps(data, indent=1), "utf-8")
@@ -572,7 +407,7 @@ class Customize(Page):
             return
         ap = data.get("appearance")
         if isinstance(ap, dict):
-            look.merge({k: v for k, v in ap.items() if k not in FILE_KEYS + ("sound_own",)})
+            look.merge({k: v for k, v in ap.items() if k not in FILE_KEYS})
             look.save()
             look.changed.emit("")
         cl = data.get("clips")

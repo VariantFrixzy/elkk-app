@@ -7,7 +7,6 @@ import copy
 import json
 import logging
 import sys
-import time
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -19,30 +18,6 @@ log = logging.getLogger("elkk")
 ACCENTS = [("Sage", "#9fd18b"), ("Mint", "#5fe0b0"), ("Sky", "#6cb8ff"), ("Violet", "#a98bff"), ("Pink", "#ff7eb6"),
            ("Red", "#ff6b6b"), ("Orange", "#ffa456"), ("Gold", "#f2c25c")]
 
-# key: (label, base, background, panel, accent)
-SKINS = {
-    "christmas": ("Christmas", "dark", "#0d1f17", "#16352a", "#e8424e"),
-    "midnight": ("Midnight", "dark", "#0a0f1f", "#141c36", "#6c8cff"),
-    "ocean": ("Ocean", "dark", "#06202a", "#0e3240", "#35d0e0"),
-    "forest": ("Forest", "dark", "#0e1a0f", "#1b2f1d", "#8fd36a"),
-    "sunset": ("Sunset", "dark", "#22101a", "#3a1c2b", "#ff8a4c"),
-    "grape": ("Grape", "dark", "#170f26", "#281b42", "#b78cff"),
-    "crimson": ("Crimson", "dark", "#1a0a0c", "#301316", "#ff5560"),
-    "neon": ("Neon", "dark", "#07070d", "#14141f", "#39ffb0"),
-    "cyberpunk": ("Cyberpunk", "dark", "#12041c", "#24093a", "#ffe135"),
-    "synthwave": ("Synthwave", "dark", "#190b2e", "#2c1550", "#ff4fd8"),
-    "gold": ("Black gold", "dark", "#0c0b08", "#1b1811", "#e6b84a"),
-    "carbon": ("Carbon", "dark", "#000000", "#101010", "#ffffff"),
-    "slate": ("Slate", "dark", "#14181d", "#222a33", "#9db4cc"),
-    "coffee": ("Coffee", "dark", "#1b130e", "#2e2119", "#d9a066"),
-    "halloween": ("Halloween", "dark", "#120a02", "#24160a", "#ff7a18"),
-    "ice": ("Ice", "light", "#eaf4fb", "#ffffff", "#2b8fd6"),
-    "sakura": ("Sakura", "light", "#fdeef3", "#ffffff", "#e0567f"),
-    "mint": ("Mint", "light", "#e9f8f1", "#ffffff", "#1f9d6c"),
-    "sand": ("Sand", "light", "#f6efe2", "#fffaf0", "#b0762b"),
-    "lavender": ("Lavender", "light", "#f1eefc", "#ffffff", "#7458d6"),
-}
-
 BUILTIN_FONTS = {"poppins": "Poppins", "segoe": "Segoe UI", "serif": "Georgia", "mono": "Cascadia Mono"}
 PC_FONTS = ["Arial", "Arial Black", "Arial Narrow", "Bahnschrift", "Book Antiqua", "Bookman Old Style", "Calibri", "Cambria",
             "Candara", "Century", "Century Gothic", "Comic Sans MS", "Consolas", "Constantia", "Corbel", "Courier New", "Ebrima",
@@ -51,38 +26,25 @@ PC_FONTS = ["Arial", "Arial Black", "Arial Narrow", "Bahnschrift", "Book Antiqua
             "Rockwell", "Segoe Print", "Segoe Script", "Sitka Text", "Sylfaen", "Tahoma", "Times New Roman", "Trebuchet MS",
             "Verdana", "Yu Gothic UI"]
 
-FX = [("", "Default"), ("none", "None"), ("fade", "Fade"), ("rise", "Rise"), ("drop", "Drop"), ("left", "From the left"),
-      ("right", "From the right"), ("zoomin", "Zoom in"), ("zoomout", "Zoom out"), ("flip", "Flip"), ("turn", "Turn"),
-      ("swing", "Swing"), ("spin", "Spin"), ("blur", "Blur"), ("unfold", "Unfold"), ("skew", "Skew"), ("bounce", "Bounce"),
-      ("pop", "Pop")]
-FX_PARTS = [("fx_page", "Pages", "When you change page."), ("fx_card", "Cards", "The boxes on a page."),
-            ("fx_popup", "Pop-up windows", "Questions and dialogs."), ("fx_toast", "Notifications", "The messages in the corner.")]
 LOGO_PARTS = [("e", "The E", "#9fd18b"), ("small", "Small word", "#95a19d"), ("big", "Big word", "#e8ede9")]
 NAV_PAGES = [("studio", "Studio", "Main"), ("clips", "Clips", "Main"), ("clipsetup", "Clip setup", "Main"),
              ("customize", "Customize", "Tools"), ("updates", "Updates", "Tools"), ("settings", "Settings", "Tools")]
-NOT_HIDEABLE = ("studio", "customize")
 STUDIO_BLOCKS = [("preview", "Preview"), ("actions", "Record and stream buttons"), ("panels", "Scenes, sources and audio")]
 CLIPS_BLOCKS = [("cards", "Replay, record and screenshot"), ("library", "Your clips")]
 
 DEFAULTS = {
     # theme
-    "theme": "dark", "accent": "#9fd18b", "skin": "none", "logo": {},
-    "theme_schedule": False, "day_skin": "none", "night_skin": "none", "game_skin": "",
+    "theme": "dark", "accent": "#9fd18b", "logo": {},
     # look
     "panel_style": "solid", "ui_font": "poppins", "own_font": "", "ui_radius": 14, "ui_card": 1.0, "ui_side": 216,
-    "shared_auto": False, "ui_scale": 1.0, "anim_speed": 1.0, "compact": False, "animations": True, "effects": True, "high_contrast": False,
+    "shared_auto": False, "ui_scale": 1.0, "compact": False, "animations": True, "effects": True, "high_contrast": False,
     "performance_mode": False,
     # layout
-    "side_right": False, "slim_side": False, "show_status": True, "show_search": True, "nav_hidden": [], "nav_order": [],
+    "side_right": False, "slim_side": False, "show_status": True, "show_search": True, "nav_order": [],
     "nav_pinned": [], "studio_order": [], "clips_order": [],
     # background
     "bg_file": "", "bg_dim": 0.55, "bg_blur": 0, "bg_fit": "cover", "bg_zoom": 1.0, "bg_x": 50, "bg_y": 50,
     "bg_still": False, "bg_time": 0.0, "bg_speed": 1.0,
-    # motion
-    "fx_page": "", "fx_card": "", "fx_popup": "", "fx_toast": "",
-    # sounds (off by default: interface sounds would end up in recordings)
-    "sounds": False, "sound_volume": 0.5, "sound_quiet_rec": True, "sound_pack": "soft", "sound_map": {}, "sound_own": {},
-    "sound_presets": [], "hotkey_sounds": {}, "bg_music": False, "music_file": "", "music_volume": 0.3,
 }
 
 
@@ -131,8 +93,6 @@ class Look(QObject):
         super().__init__()
         self.path: Path | None = None
         self.v: dict = copy.deepcopy(DEFAULTS)
-        self.playing = False    # a listed game is open (theme while playing)
-        self.busy = False       # recording / replay running (keeps interface sounds quiet)
         self._families: dict[str, str] = {}
 
     # ---------------------------------------------------------------- storage
@@ -189,18 +149,11 @@ class Look(QObject):
         self.changed.emit("")
 
     # ---------------------------------------------------------------- derived values
-    def skin_now(self) -> str:
-        if self.v["game_skin"] and self.playing:
-            return self.v["game_skin"]
-        if self.v["theme_schedule"]:
-            return self.v["day_skin"] if 7 <= time.localtime().tm_hour < 19 else self.v["night_skin"]
-        return self.v["skin"]
-
     def anim(self, ms: int) -> int:
         """Duration of an animation, 0 when animations are off."""
         if not self.v["animations"] or self.v["performance_mode"]:
             return 0
-        return int(ms / max(0.25, float(self.v["anim_speed"])))
+        return int(ms)
 
     def s(self, px: float) -> int:
         return max(1, round(px * float(self.v["ui_scale"])))
@@ -226,15 +179,7 @@ class Look(QObject):
         v = self.v
         base = v["theme"] if v["theme"] in ("dark", "light") else ("light" if _system_light() else "dark")
         accent = v["accent"] if QColor(v["accent"]).isValid() else "#9fd18b"
-        skin = SKINS.get(self.skin_now())
-        if skin:
-            _, base, bg, panel, accent = skin
-            tone = "#000000" if base == "light" else "#ffffff"
-            c = dict(bg=bg, side=mix(bg, panel, .45), panel=panel, panel2=mix(panel, tone, .05), panel3=mix(panel, tone, .10),
-                     line=mix(panel, tone, .09), line2=mix(panel, tone, .18))
-            text = "#18201d" if base == "light" else "#eef2ef"
-            c.update(text=text, muted=mix(text, panel, .35), dim=mix(text, panel, .55))
-        elif base == "light":
+        if base == "light":
             c = dict(bg="#f3f6f4", side="#e9eeeb", panel="#ffffff", panel2="#eef3f0", panel3="#e2e9e5", line="#dbe3de",
                      line2="#c9d4ce", text="#18201d", muted="#5b6963", dim="#8a968f")
         else:
