@@ -4,6 +4,9 @@ from __future__ import annotations
 from .update import parse_version
 
 CHANGES: list[tuple[str, list[str]]] = [
+    ("1.3.7", [
+        "New: Help, Changelog shows every version. Uses less CPU while hidden in the tray.",
+    ]),
     ("1.3.6", [
         "New on the Clips page: Delete old clips, which removes clips older than the number of days you choose (it asks first).",
     ]),

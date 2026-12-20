@@ -631,6 +631,7 @@ class MainWindow(QMainWindow):
         m = menu.addMenu("Help")
         m.addAction("Tutorial: how Elkk Studio works", self.show_tutorial)
         m.addAction("Keyboard shortcuts", self.show_shortcuts)
+        m.addAction("Changelog", self.show_changelog)
         m.addAction("Source code", lambda: webbrowser.open(SOURCE_URL))
         m.addAction("OBS Studio (the engine)", lambda: webbrowser.open(OBS_URL))
         m.addAction("Check for updates", lambda: self.check_updates(manual=True))
@@ -891,6 +892,19 @@ class MainWindow(QMainWindow):
         news = changelog.since(seen, __version__)
         if news:
             QMessageBox.information(self, "What changed", changelog.as_text(news))
+
+    def show_changelog(self) -> None:
+        d = QDialog(self)
+        d.setWindowTitle("Changelog")
+        d.resize(560, 520)
+        lay = QVBoxLayout(d)
+        box = QPlainTextEdit(changelog.as_text(changelog.CHANGES))
+        box.setReadOnly(True)
+        lay.addWidget(box)
+        ok = QPushButton("Close")
+        ok.clicked.connect(d.accept)
+        lay.addWidget(ok)
+        d.exec()
 
     def setup_applied(self) -> None:
         """Show on the Clip setup page what the setup window chose."""
@@ -1737,6 +1751,7 @@ class MainWindow(QMainWindow):
             self.video_pending = False
             self.notify("Video settings applied.")
         sounds.music(shown)
+        self.timer.setInterval(100 if shown else 500)           # hidden: check engine events less often
         self.slow.setInterval(1000 if shown else 3000)      # in the tray nobody sees the status bar: tick less, draw nothing
         if not shown:
             return
